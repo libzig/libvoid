@@ -86,3 +86,61 @@ pub fn deinit(self: *Cgroup) !void {
     defer self.allocator.free(path);
     try std.fs.deleteDirAbsolute(path);
 }
+
+test "resource max path construction" {
+    try std.testing.expectEqualStrings("memory.max", Resource.memory.max());
+    try std.testing.expectEqualStrings("cpu.max", Resource.cpu.max());
+    try std.testing.expectEqualStrings("pids.max", Resource.pids.max());
+}
+
+test "cgroup is disabled when no limits are set" {
+    const args = ResourceArgs{};
+    try std.testing.expect(args.mem == null);
+    try std.testing.expect(args.cpu == null);
+    try std.testing.expect(args.pids == null);
+}
+
+test "cgroup enabled flag derived from options" {
+    // No limits → disabled
+    const enabled_none = (ResourceArgs{}).mem != null or (ResourceArgs{}).cpu != null or (ResourceArgs{}).pids != null;
+    try std.testing.expect(!enabled_none);
+
+    // Memory limit → enabled
+    const enabled_mem = (ResourceArgs{ .mem = "512M" }).mem != null;
+    try std.testing.expect(enabled_mem);
+
+    // CPU limit → enabled
+    const enabled_cpu = (ResourceArgs{ .cpu = "50000 100000" }).cpu != null;
+    try std.testing.expect(enabled_cpu);
+
+    // PID limit → enabled
+    const enabled_pids = (ResourceArgs{ .pids = "100" }).pids != null;
+    try std.testing.expect(enabled_pids);
+}
+
+test "validate rejects empty resource limit strings" {
+    const libvoid = @import("libvoid.zig");
+    const cfg: libvoid.JailConfig = .{
+        .name = "cgroup-test",
+        .rootfs_path = "/",
+        .cmd = &.{"/bin/true"},
+        .resources = .{ .mem = "" },
+    };
+    try std.testing.expectError(error.InvalidMemoryLimit, libvoid.validate(cfg));
+
+    const cfg2: libvoid.JailConfig = .{
+        .name = "cgroup-test2",
+        .rootfs_path = "/",
+        .cmd = &.{"/bin/true"},
+        .resources = .{ .cpu = "" },
+    };
+    try std.testing.expectError(error.InvalidCpuLimit, libvoid.validate(cfg2));
+
+    const cfg3: libvoid.JailConfig = .{
+        .name = "cgroup-test3",
+        .rootfs_path = "/",
+        .cmd = &.{"/bin/true"},
+        .resources = .{ .pids = "" },
+    };
+    try std.testing.expectError(error.InvalidPidsLimit, libvoid.validate(cfg3));
+}
