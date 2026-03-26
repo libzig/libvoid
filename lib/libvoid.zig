@@ -2301,6 +2301,130 @@ test "integration landlock blocks write to read-only path" {
     try std.testing.expectEqual(@as(u8, 0), outcome.exit_code);
 }
 
+test "escape: child cannot read host filesystem outside rootfs" {
+    if (!integrationTestsEnabled()) return error.SkipZigTest;
+
+    const cfg: JailConfig = .{
+        .name = "escape-fs-read",
+        .rootfs_path = "/",
+        .cmd = &.{ "/bin/sh", "-c",
+            \\# Attempt to escape via /proc/1/root (should fail in user ns)
+            \\ls /proc/1/root/etc/shadow >/dev/null 2>&1 && exit 1
+            \\# Attempt to read /proc/1/environ (should fail)
+            \\cat /proc/1/environ >/dev/null 2>&1 && exit 1
+            \\exit 0
+        },
+        .isolation = .{
+            .user = true,
+            .net = true,
+            .mount = true,
+            .pid = true,
+            .uts = true,
+            .ipc = true,
+        },
+    };
+
+    const outcome = launch(cfg, std.testing.allocator) catch |err| switch (err) {
+        error.SpawnFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    try std.testing.expectEqual(@as(u8, 0), outcome.exit_code);
+}
+
+test "escape: child cannot signal host processes from pid namespace" {
+    if (!integrationTestsEnabled()) return error.SkipZigTest;
+
+    const cfg: JailConfig = .{
+        .name = "escape-pid-signal",
+        .rootfs_path = "/",
+        .cmd = &.{ "/bin/sh", "-c",
+            \\# In PID namespace, PID 1 is our init, not host init.
+            \\# Sending kill to PID 2 (which doesn't exist in ns) should fail.
+            \\kill -0 2 2>/dev/null && exit 1
+            \\exit 0
+        },
+        .isolation = .{
+            .user = true,
+            .net = true,
+            .mount = false,
+            .pid = true,
+            .uts = false,
+            .ipc = false,
+        },
+        .runtime = .{
+            .as_pid_1 = true,
+        },
+    };
+
+    const outcome = launch(cfg, std.testing.allocator) catch |err| switch (err) {
+        error.SpawnFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    try std.testing.expectEqual(@as(u8, 0), outcome.exit_code);
+}
+
+test "escape: child cannot modify host network from net namespace" {
+    if (!integrationTestsEnabled()) return error.SkipZigTest;
+
+    const cfg: JailConfig = .{
+        .name = "escape-net-modify",
+        .rootfs_path = "/",
+        .cmd = &.{ "/bin/sh", "-c",
+            \\# In a new net namespace, the only interface should be lo.
+            \\# Any attempt to see host interfaces should fail.
+            \\count=$(ip link show 2>/dev/null | grep -c "^[0-9]")
+            \\# Should only see loopback (1 interface) or none
+            \\if [ "$count" -gt 1 ]; then exit 1; fi
+            \\exit 0
+        },
+        .isolation = .{
+            .user = true,
+            .net = true,
+            .mount = false,
+            .pid = false,
+            .uts = false,
+            .ipc = false,
+        },
+    };
+
+    const outcome = launch(cfg, std.testing.allocator) catch |err| switch (err) {
+        error.SpawnFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    try std.testing.expectEqual(@as(u8, 0), outcome.exit_code);
+}
+
+test "escape: ro-bind mount prevents writes" {
+    if (!integrationTestsEnabled()) return error.SkipZigTest;
+
+    const cfg: JailConfig = .{
+        .name = "escape-ro-write",
+        .rootfs_path = "/",
+        .cmd = &.{ "/bin/sh", "-c",
+            \\# Attempt to write to a read-only bind mount should fail
+            \\echo test > /ro-target/test.txt 2>/dev/null && exit 1
+            \\exit 0
+        },
+        .isolation = .{
+            .user = true,
+            .net = false,
+            .mount = true,
+            .pid = false,
+            .uts = false,
+            .ipc = false,
+        },
+        .fs_actions = &.{
+            .{ .ro_bind = .{ .src = "/tmp", .dest = "/ro-target" } },
+        },
+    };
+
+    const outcome = launch(cfg, std.testing.allocator) catch |err| switch (err) {
+        error.SpawnFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    try std.testing.expectEqual(@as(u8, 0), outcome.exit_code);
+}
+
 fn integrationTestsEnabled() bool {
     const value = std.process.getEnvVarOwned(std.heap.page_allocator, "LIBVOID_RUN_INTEGRATION") catch return false;
     defer std.heap.page_allocator.free(value);
