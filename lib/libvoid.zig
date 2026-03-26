@@ -479,10 +479,16 @@ pub const UsernsSync = struct {
     done_fd: std.posix.fd_t,
 };
 
+/// Apply all isolation settings inside the child process after fork/clone.
+/// Convenience wrapper for applyIsolationInChildSync without user namespace synchronization.
 pub fn applyIsolationInChild(jail_config: JailConfig, allocator: std.mem.Allocator) !void {
     return applyIsolationInChildSync(jail_config, allocator, null);
 }
 
+/// Apply all isolation settings inside the child process after fork/clone.
+/// Handles namespace setup, UID/GID mapping, filesystem actions, network
+/// configuration, capabilities, seccomp, and landlock in the correct order.
+/// The optional userns_sync coordinates UID/GID map writes with the parent.
 pub fn applyIsolationInChildSync(jail_config: JailConfig, allocator: std.mem.Allocator, userns_sync: ?UsernsSync) !void {
     const Container = @import("container.zig");
     const Fs = @import("fs.zig");
