@@ -387,3 +387,31 @@ test "linkPacketCountExceeded enforces packet cap" {
     try std.testing.expect(!linkPacketCountExceeded(MAX_LINK_PACKETS - 1));
     try std.testing.expect(linkPacketCountExceeded(MAX_LINK_PACKETS));
 }
+
+test "fuzz parseLinkMessage never panics on random input" {
+    var prng = std.Random.DefaultPrng.init(0x1f1f);
+    const random = prng.random();
+    const hdr_size = @sizeOf(linux.nlmsghdr);
+    var buf: [512]u8 = undefined;
+
+    for (0..256) |_| {
+        const len = random.intRangeAtMost(usize, hdr_size, buf.len);
+        random.bytes(buf[0..len]);
+
+        // Construct a plausible header so the parser enters the attribute loop
+        var hdr = linux.nlmsghdr{
+            .len = @intCast(len),
+            .type = .RTM_NEWLINK,
+            .flags = 0,
+            .seq = 0,
+            .pid = 0,
+        };
+        @memcpy(buf[0..hdr_size], std.mem.asBytes(&hdr));
+        _ = &hdr;
+
+        if (parseLinkMessage(std.testing.allocator, buf[0..len], hdr)) |*msg| {
+            var m = msg.*;
+            m.deinit();
+        } else |_| {}
+    }
+}
