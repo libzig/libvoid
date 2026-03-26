@@ -96,12 +96,14 @@ pub const Session = session_api.Session;
 pub const namespace = @import("namespace.zig");
 pub const landlock = @import("landlock.zig");
 
+/// Launch a jailed process and wait for it to exit. Combines spawn + wait.
 pub fn launch(jail_config: JailConfig, allocator: std.mem.Allocator) LaunchError!RunOutcome {
     var session = try spawn(jail_config, allocator);
     defer session.deinit();
     return wait(&session);
 }
 
+/// Launch an interactive shell in a jail. Wraps launch() with shell-specific defaults.
 pub fn launch_shell(shell_config: ShellConfig, allocator: std.mem.Allocator) LaunchError!RunOutcome {
     const cmd = try build_shell_cmd(shell_config, allocator);
     defer allocator.free(cmd);
@@ -123,10 +125,12 @@ pub fn launch_shell(shell_config: ShellConfig, allocator: std.mem.Allocator) Lau
     return launch(jail_config, allocator);
 }
 
+/// Check host capabilities (namespace support, cgroup, seccomp, landlock).
 pub fn check_host(allocator: std.mem.Allocator) DoctorError!DoctorReport {
     return doctor.check(allocator) catch return error.DoctorFailed;
 }
 
+/// Apply a predefined isolation profile (minimal, default, full_isolation).
 pub fn with_profile(jail_config: *JailConfig, profile: LaunchProfile) void {
     switch (profile) {
         .minimal => {
@@ -159,6 +163,7 @@ pub fn with_profile(jail_config: *JailConfig, profile: LaunchProfile) void {
     }
 }
 
+/// Validate a jail configuration before launch. Checks all paths, fds, options.
 pub fn validate(jail_config: JailConfig) ValidationError!void {
     if (jail_config.name.len == 0) return error.InvalidName;
     if (jail_config.rootfs_path.len == 0) return error.InvalidRootfsPath;
@@ -415,6 +420,7 @@ fn overlaySourceSeenBefore(actions: []const FsAction, end_exclusive: usize, key:
     return false;
 }
 
+/// Spawn a jailed child process without waiting. Returns a Session to wait on later.
 pub fn spawn(jail_config: JailConfig, allocator: std.mem.Allocator) SpawnError!Session {
     try validate(jail_config);
     return session_api.spawn(jail_config, allocator) catch |err| switch (err) {
@@ -425,6 +431,7 @@ pub fn spawn(jail_config: JailConfig, allocator: std.mem.Allocator) SpawnError!S
     };
 }
 
+/// Wait for a spawned session to exit and return the outcome.
 pub fn wait(session: *Session) WaitError!RunOutcome {
     return session_api.wait(session) catch |err| switch (err) {
         error.SessionAlreadyWaited => error.SessionAlreadyWaited,
