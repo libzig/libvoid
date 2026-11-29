@@ -2,81 +2,80 @@ const std = @import("std");
 const nalign = @import("../utils.zig").nalign;
 const linux = std.os.linux;
 const RouteScope = @import("../address/address.zig").AddressScope;
-const c = @cImport(@cInclude("linux/rtnetlink.h"));
 const Attr = @import("attrs.zig").Attr;
 
 const Flags = enum(u32) {
     // next hop flags
-    Dead = c.RTNH_F_DEAD, // Nexthop is dead (used by multipath)
-    Pervasive = c.RTNH_F_PERVASIVE, // Do recursive gateway lookup
-    Onlink = c.RTNH_F_ONLINK, // Gateway is forced on link
-    Offload = c.RTNH_F_OFFLOAD, // Nexthop is offloaded
-    Linkdown = c.RTNH_F_LINKDOWN, // carrier-down on nexthop
-    Unresolved = c.RTNH_F_UNRESOLVED, // The entry is unresolved (ipmr)
-    Trap = c.RTNH_F_TRAP, // Nexthop is trapping packets
+    Dead = 1,
+    Pervasive = 2,
+    Onlink = 4,
+    Offload = 8,
+    Linkdown = 16,
+    Unresolved = 32,
+    Trap = 64,
     // flags
-    Notify = c.RTM_F_NOTIFY, // Notify user of route change
-    Cloned = c.RTM_F_CLONED, // This route is cloned
-    Equalize = c.RTM_F_EQUALIZE, // Multipath equalizer: NI
-    Prefix = c.RTM_F_PREFIX, // Prefix addresses
-    LookupTable = c.RTM_F_LOOKUP_TABLE, // set rtm_table to FIB lookup result
-    FibMatch = c.RTM_F_FIB_MATCH, // return full fib lookup match
-    RtOffload = c.RTM_F_OFFLOAD, // route is offloaded
-    RtTrap = c.RTM_F_TRAP, // route is trapping packets
-    OffloadFailed = c.RTM_F_OFFLOAD_FAILED,
+    Notify = 0x100,
+    Cloned = 0x200,
+    Equalize = 0x400,
+    Prefix = 0x800,
+    LookupTable = 0x1000,
+    FibMatch = 0x2000,
+    RtOffload = 0x4000,
+    RtTrap = 0x8000,
+    OffloadFailed = 0x20000000,
 
     _,
 };
 
 const RouteType = enum(u8) {
-    Unspec = c.RTN_UNSPEC,
-    Unicast = c.RTN_UNICAST,
-    Local = c.RTN_LOCAL,
-    Broadcast = c.RTN_BROADCAST,
-    Anycast = c.RTN_ANYCAST,
-    Multicast = c.RTN_MULTICAST,
-    BlackHole = c.RTN_BLACKHOLE,
-    Unreachable = c.RTN_UNREACHABLE,
-    Prohibit = c.RTN_PROHIBIT,
-    Throw = c.RTN_THROW,
-    Nat = c.RTN_NAT,
-    ExternalResolve = c.RTN_XRESOLVE,
+    Unspec = 0,
+    Unicast = 1,
+    Local = 2,
+    Broadcast = 3,
+    Anycast = 4,
+    Multicast = 5,
+    BlackHole = 6,
+    Unreachable = 7,
+    Prohibit = 8,
+    Throw = 9,
+    Nat = 10,
+    ExternalResolve = 11,
     _,
 };
 
 const Protocol = enum(u8) {
-    Unspec = c.RTPROT_UNSPEC,
-    IcmpRedirect = c.RTPROT_REDIRECT,
-    Kernel = c.RTPROT_KERNEL,
-    Boot = c.RTPROT_BOOT,
-    Static = c.RTPROT_STATIC,
-    Gated = c.RTPROT_GATED,
-    Ra = c.RTPROT_RA,
-    Mrt = c.RTPROT_MRT,
-    Zebra = c.RTPROT_ZEBRA,
-    Bird = c.RTPROT_BIRD,
-    DnRouted = c.RTPROT_DNROUTED,
-    Xorp = c.RTPROT_XORP,
-    Ntk = c.RTPROT_NTK,
-    Dhcp = c.RTPROT_DHCP,
-    Mrouted = c.RTPROT_MROUTED,
-    KeepAlived = c.RTPROT_KEEPALIVED,
-    Babel = c.RTPROT_BABEL,
-    OpenNr = c.RTPROT_OPENR,
-    Bgp = c.RTPROT_BGP,
-    Isis = c.RTPROT_ISIS,
-    Ospf = c.RTPROT_OSPF,
-    Rip = c.RTPROT_RIP,
-    Eigrp = c.RTPROT_EIGRP,
+    Unspec = 0,
+    IcmpRedirect = 1,
+    Kernel = 2,
+    Boot = 3,
+    Static = 4,
+    Gated = 8,
+    Ra = 9,
+    Mrt = 10,
+    Zebra = 11,
+    Bird = 12,
+    DnRouted = 13,
+    Xorp = 14,
+    Ntk = 15,
+    Dhcp = 16,
+    Mrouted = 17,
+    KeepAlived = 18,
+    Babel = 42,
+    OpenNr = 99,
+    Bgp = 186,
+    Isis = 187,
+    Ospf = 188,
+    Rip = 189,
+    Eigrp = 192,
     _,
 };
 
 const RouteTable = enum(u8) {
-    Unspec = c.RT_TABLE_UNSPEC,
-    Compat = c.RT_TABLE_COMPAT,
-    Default = c.RT_TABLE_DEFAULT,
-    Main = c.RT_TABLE_MAIN,
-    Local = c.RT_TABLE_LOCAL,
+    Unspec = 0,
+    Compat = 252,
+    Default = 253,
+    Main = 254,
+    Local = 255,
 };
 
 pub const RouteHeader = extern struct {

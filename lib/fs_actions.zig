@@ -1,5 +1,6 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const checkErrAllowBusy = @import("utils.zig").checkErrAllowBusy;
 const FsAction = @import("config.zig").FsAction;
 const OverlaySource = @import("config.zig").OverlaySource;
@@ -119,7 +120,7 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 try ensurePath(full);
                 const mode = dir_action.mode orelse takeMode(&current_mode);
                 if (mode) |m| {
-                    try std.posix.fchmodat(std.posix.AT.FDCWD, full, @intCast(m), 0);
+                    try compat.fchmodat(std.posix.AT.FDCWD, full, @intCast(m), 0);
                 }
             },
             .symlink => |symlink| {
@@ -127,7 +128,7 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 defer alloc.free(full);
                 const parent = std.fs.path.dirname(full);
                 if (parent) |p| try ensurePath(p);
-                std.fs.cwd().symLink(symlink.target, trimPath(full), .{}) catch |err| switch (err) {
+                compat.symLinkCwd(symlink.target, trimPath(full)) catch |err| switch (err) {
                     error.PathAlreadyExists => {},
                     else => return err,
                 };
@@ -135,7 +136,7 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
             .chmod => |chmod_action| {
                 const full = try prefixedPath(alloc, root_prefix, chmod_action.path);
                 defer alloc.free(full);
-                try std.posix.fchmodat(std.posix.AT.FDCWD, full, @intCast(chmod_action.mode), 0);
+                try compat.fchmodat(std.posix.AT.FDCWD, full, @intCast(chmod_action.mode), 0);
             },
             .remount_ro => |dest| {
                 const full = try prefixedPath(alloc, root_prefix, dest);
@@ -222,7 +223,7 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 try ensurePath(dest);
                 try mountPath(src, dest, null, BIND_FLAGS, null, error.BindMount);
                 try hardenBindMount(dest, false, false);
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .ro_bind_data => |b| {
@@ -234,7 +235,7 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 try ensurePath(dest);
                 try mountPath(src, dest, null, BIND_FLAGS, null, error.BindMount);
                 try hardenBindMount(dest, true, false);
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .file => |f| {
@@ -243,11 +244,11 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 const parent = std.fs.path.dirname(full);
                 if (parent) |p| try ensurePath(p);
 
-                var file = try std.fs.createFileAbsolute(full, .{ .truncate = true });
-                defer file.close();
-                try file.writeAll(f.data);
+                const file = try compat.createFileAbsolute(full, .{ .truncate = true });
+                defer compat.fileClose(file);
+                try compat.fileWriteAll(file, f.data);
                 if (takeMode(&current_mode)) |mode| {
-                    try std.posix.fchmodat(std.posix.AT.FDCWD, full, @intCast(mode), 0);
+                    try compat.fchmodat(std.posix.AT.FDCWD, full, @intCast(mode), 0);
                 }
             },
             .bind_data_fd => |b| {
@@ -259,7 +260,7 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 try ensurePath(dest);
                 try mountPath(src, dest, null, BIND_FLAGS, null, error.BindMount);
                 try hardenBindMount(dest, false, false);
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .ro_bind_data_fd => |b| {
@@ -271,7 +272,7 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 try ensurePath(dest);
                 try mountPath(src, dest, null, BIND_FLAGS, null, error.BindMount);
                 try hardenBindMount(dest, true, false);
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .file_fd => |f| {
@@ -280,19 +281,18 @@ pub fn executePrefixed(instance_id: []const u8, actions: []const FsAction, root_
                 const parent = std.fs.path.dirname(full);
                 if (parent) |p| try ensurePath(p);
 
-                var out_file = try std.fs.createFileAbsolute(full, .{ .truncate = true });
-                defer out_file.close();
+                const out_file = try compat.createFileAbsolute(full, .{ .truncate = true });
+                defer compat.fileClose(out_file);
 
-                var in_file = std.fs.File{ .handle = f.fd };
                 var buf: [4096]u8 = undefined;
                 while (true) {
-                    const n = try in_file.read(&buf);
+                    const n = try compat.read(f.fd, &buf);
                     if (n == 0) break;
-                    try out_file.writeAll(buf[0..n]);
+                    try compat.fileWriteAll(out_file, buf[0..n]);
                 }
 
                 if (takeMode(&current_mode)) |mode| {
-                    try std.posix.fchmodat(std.posix.AT.FDCWD, full, @intCast(mode), 0);
+                    try compat.fchmodat(std.posix.AT.FDCWD, full, @intCast(mode), 0);
                 }
             },
         }
@@ -434,7 +434,7 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                 try ensurePath(dir_action.path);
                 const mode = dir_action.mode orelse takeMode(&current_mode);
                 if (mode) |m| {
-                    try std.posix.fchmodat(std.posix.AT.FDCWD, dir_action.path, @intCast(m), 0);
+                    try compat.fchmodat(std.posix.AT.FDCWD, dir_action.path, @intCast(m), 0);
                 }
             },
             .symlink => |symlink| {
@@ -442,13 +442,13 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                 if (parent) |p| {
                     try ensurePath(p);
                 }
-                std.fs.cwd().symLink(symlink.target, trimPath(symlink.path), .{}) catch |err| switch (err) {
+                compat.symLinkCwd(symlink.target, trimPath(symlink.path)) catch |err| switch (err) {
                     error.PathAlreadyExists => {},
                     else => return err,
                 };
             },
             .chmod => |chmod_action| {
-                try std.posix.fchmodat(std.posix.AT.FDCWD, chmod_action.path, @intCast(chmod_action.mode), 0);
+                try compat.fchmodat(std.posix.AT.FDCWD, chmod_action.path, @intCast(chmod_action.mode), 0);
             },
             .remount_ro => |dest| {
                 const flags = linux.MS.REMOUNT | linux.MS.RDONLY | linux.MS.NOSUID | linux.MS.NODEV;
@@ -518,7 +518,7 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                 try mountPath(src, b.dest, null, flags, null, error.BindMount);
                 try hardenBindMount(b.dest, false, false);
                 try mounted_targets.append(std.heap.page_allocator, .{ .path = b.dest });
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .ro_bind_data => |b| {
@@ -531,7 +531,7 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                 try mountPath(src, b.dest, null, bind_flags, null, error.BindMount);
                 try mounted_targets.append(std.heap.page_allocator, .{ .path = b.dest });
                 try hardenBindMount(b.dest, true, false);
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .file => |f| {
@@ -540,11 +540,11 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                     try ensurePath(p);
                 }
 
-                var file = try std.fs.cwd().createFile(trimPath(f.path), .{ .truncate = true });
-                defer file.close();
-                try file.writeAll(f.data);
+                const file = try compat.createFileCwd(trimPath(f.path), .{ .truncate = true });
+                defer compat.fileClose(file);
+                try compat.fileWriteAll(file, f.data);
                 if (takeMode(&current_mode)) |mode| {
-                    try std.posix.fchmodat(std.posix.AT.FDCWD, f.path, @intCast(mode), 0);
+                    try compat.fchmodat(std.posix.AT.FDCWD, f.path, @intCast(mode), 0);
                 }
             },
             .bind_data_fd => |b| {
@@ -557,7 +557,7 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                 try mountPath(src, b.dest, null, flags, null, error.BindMount);
                 try hardenBindMount(b.dest, false, false);
                 try mounted_targets.append(std.heap.page_allocator, .{ .path = b.dest });
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .ro_bind_data_fd => |b| {
@@ -570,7 +570,7 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                 try mountPath(src, b.dest, null, bind_flags, null, error.BindMount);
                 try mounted_targets.append(std.heap.page_allocator, .{ .path = b.dest });
                 try hardenBindMount(b.dest, true, false);
-                std.fs.deleteFileAbsolute(src) catch {};
+                compat.deleteFileAbsolute(src) catch {};
                 data_bind_counter += 1;
             },
             .file_fd => |f| {
@@ -579,19 +579,18 @@ pub fn execute(instance_id: []const u8, actions: []const FsAction) !void {
                     try ensurePath(p);
                 }
 
-                var out_file = try std.fs.cwd().createFile(trimPath(f.path), .{ .truncate = true });
-                defer out_file.close();
+                const out_file = try compat.createFileCwd(trimPath(f.path), .{ .truncate = true });
+                defer compat.fileClose(out_file);
 
-                var in_file = std.fs.File{ .handle = f.fd };
                 var buf: [4096]u8 = undefined;
                 while (true) {
-                    const n = try in_file.read(&buf);
+                    const n = try compat.read(f.fd, &buf);
                     if (n == 0) break;
-                    try out_file.writeAll(buf[0..n]);
+                    try compat.fileWriteAll(out_file, buf[0..n]);
                 }
 
                 if (takeMode(&current_mode)) |mode| {
-                    try std.posix.fchmodat(std.posix.AT.FDCWD, f.path, @intCast(mode), 0);
+                    try compat.fchmodat(std.posix.AT.FDCWD, f.path, @intCast(mode), 0);
                 }
             },
         }
@@ -627,7 +626,7 @@ fn rollbackMounts(mounted_targets: []const MountedTarget) void {
 
 fn cleanupTempFiles(paths: []const []const u8) void {
     for (paths) |p| {
-        std.fs.deleteFileAbsolute(p) catch {};
+        compat.deleteFileAbsolute(p) catch {};
     }
 }
 
@@ -635,7 +634,7 @@ fn cleanupTempDirs(paths: []const []const u8) void {
     var i = paths.len;
     while (i > 0) {
         i -= 1;
-        std.fs.deleteTreeAbsolute(paths[i]) catch {};
+        compat.deleteTreeAbsolute(paths[i]) catch {};
     }
 }
 
@@ -652,13 +651,13 @@ pub fn cleanupInstanceArtifacts(rootfs: []const u8, instance_id: []const u8) voi
 
 fn cleanupTree(path: []u8) void {
     defer std.heap.page_allocator.free(path);
-    std.fs.deleteTreeAbsolute(path) catch {};
+    compat.deleteTreeAbsolute(path) catch {};
 }
 
 fn teardownTmpOverlayBase(path: []const u8) void {
     var path_z = std.posix.toPosixPath(path) catch return;
     _ = linux.umount2(&path_z, linux.MNT.DETACH);
-    std.fs.deleteTreeAbsolute(path) catch {};
+    compat.deleteTreeAbsolute(path) catch {};
 }
 
 fn rootedPath(allocator: std.mem.Allocator, rootfs: []const u8, base: []const u8, child: []const u8) ![]u8 {
@@ -676,10 +675,10 @@ fn writeDataSource(instance_id: []const u8, data: []const u8, index: usize) ![]c
         try ensurePath(p);
     }
 
-    var file = try std.fs.createFileAbsolute(path, .{ .truncate = true });
-    defer file.close();
-    errdefer std.fs.deleteFileAbsolute(path) catch {};
-    try file.writeAll(data);
+    const file = try compat.createFileAbsolute(path, .{ .truncate = true });
+    defer compat.fileClose(file);
+    errdefer compat.deleteFileAbsolute(path) catch {};
+    try compat.fileWriteAll(file, data);
     return path;
 }
 
@@ -691,16 +690,15 @@ fn writeDataSourceFromFd(instance_id: []const u8, fd: i32, index: usize) ![]cons
         try ensurePath(p);
     }
 
-    var out_file = try std.fs.createFileAbsolute(path, .{ .truncate = true });
-    defer out_file.close();
-    errdefer std.fs.deleteFileAbsolute(path) catch {};
-    var in_file = std.fs.File{ .handle = fd };
+    const out_file = try compat.createFileAbsolute(path, .{ .truncate = true });
+    defer compat.fileClose(out_file);
+    errdefer compat.deleteFileAbsolute(path) catch {};
 
     var buf: [4096]u8 = undefined;
     while (true) {
-        const n = try in_file.read(&buf);
+        const n = try compat.read(fd, &buf);
         if (n == 0) break;
-        try out_file.writeAll(buf[0..n]);
+        try compat.fileWriteAll(out_file, buf[0..n]);
     }
     return path;
 }
@@ -713,7 +711,7 @@ fn findOverlaySource(sources: []const OverlaySource, key: []const u8) ?[]const u
 }
 
 fn sourceExists(path: []const u8) bool {
-    std.posix.access(path, std.posix.F_OK) catch return false;
+    compat.access(path, std.posix.F_OK) catch return false;
     return true;
 }
 
@@ -733,17 +731,15 @@ fn ensurePath(path: []const u8) !void {
     if (normalized.len == 0) return;
 
     if (std.mem.startsWith(u8, path, "/")) {
-        var root = try std.fs.openDirAbsolute("/", .{});
-        defer root.close();
-        try root.makePath(normalized);
+        try compat.makePathAbsolute(path);
         return;
     }
 
-    try std.fs.cwd().makePath(normalized);
+    try compat.makePathCwd(normalized);
 }
 
 fn trimPath(path: []const u8) []const u8 {
-    return std.mem.trimLeft(u8, path, "/");
+    return std.mem.trimStart(u8, path, "/");
 }
 
 fn hardenBindMount(dest: []const u8, readonly: bool, allow_devices: bool) !void {
@@ -792,8 +788,8 @@ fn bindDeviceNode(dev_root: []const u8, src: []const u8, name: []const u8) !void
     const target = try std.fmt.allocPrint(std.heap.page_allocator, "{s}/{s}", .{ dev_root, name });
     defer std.heap.page_allocator.free(target);
     {
-        var file = try std.fs.createFileAbsolute(target, .{ .read = true, .truncate = false });
-        file.close();
+        const file = try compat.createFileAbsolute(target, .{ .read = true, .truncate = false });
+        compat.fileClose(file);
     }
     try mountPath(src, target, null, BIND_FLAGS, null, error.BindMount);
     try hardenBindMount(target, false, true);
@@ -864,8 +860,8 @@ test "sourceExists handles existing and missing paths" {
 
 test "ensurePath creates absolute directories" {
     const path = "/tmp/libvoid-ensure-path-abs-test/a/b";
-    std.fs.deleteTreeAbsolute("/tmp/libvoid-ensure-path-abs-test") catch {};
-    defer std.fs.deleteTreeAbsolute("/tmp/libvoid-ensure-path-abs-test") catch {};
+    compat.deleteTreeAbsolute("/tmp/libvoid-ensure-path-abs-test") catch {};
+    defer compat.deleteTreeAbsolute("/tmp/libvoid-ensure-path-abs-test") catch {};
 
     try ensurePath(path);
     try std.testing.expect(sourceExists(path));
@@ -929,8 +925,8 @@ test "cleanupInstanceArtifacts removes data and overlay trees" {
     const overlay_dir = try std.fmt.allocPrint(std.testing.allocator, "/tmp/.libvoid-overlay/{s}", .{instance_id});
     defer std.testing.allocator.free(overlay_dir);
 
-    std.fs.deleteTreeAbsolute(data_dir) catch {};
-    std.fs.deleteTreeAbsolute(overlay_dir) catch {};
+    compat.deleteTreeAbsolute(data_dir) catch {};
+    compat.deleteTreeAbsolute(overlay_dir) catch {};
     try ensurePath(data_dir);
     try ensurePath(overlay_dir);
 
@@ -944,12 +940,12 @@ test "cleanup helpers remove temporary files and directories" {
     const file_path = "/tmp/libvoid-cleanup-helper-file";
     const dir_path = "/tmp/libvoid-cleanup-helper-dir";
 
-    std.fs.deleteFileAbsolute(file_path) catch {};
-    std.fs.deleteTreeAbsolute(dir_path) catch {};
+    compat.deleteFileAbsolute(file_path) catch {};
+    compat.deleteTreeAbsolute(dir_path) catch {};
 
     {
-        var file = try std.fs.createFileAbsolute(file_path, .{ .truncate = true });
-        file.close();
+        const file = try compat.createFileAbsolute(file_path, .{ .truncate = true });
+        compat.fileClose(file);
     }
     try ensurePath(dir_path);
 
@@ -964,7 +960,7 @@ test "execute cleans bind-data temp file on mount failure" {
     const instance_id = "itest-bind-data-rollback";
     const temp_source = "/tmp/.libvoid-data/itest-bind-data-rollback/0";
 
-    std.fs.deleteFileAbsolute(temp_source) catch {};
+    compat.deleteFileAbsolute(temp_source) catch {};
 
     const actions = [_]FsAction{
         .{ .bind_data = .{ .data = "hello", .dest = "/tmp/libvoid-bind-data-fail" } },
@@ -979,7 +975,7 @@ test "execute cleans tmp-overlay temp dirs on overlay mount failure" {
     const instance_id = "itest-tmp-overlay-rollback";
     const overlay_base = "/tmp/.libvoid-tmp-overlay/itest-tmp-overlay-rollback/base-0";
 
-    std.fs.deleteTreeAbsolute(overlay_base) catch {};
+    compat.deleteTreeAbsolute(overlay_base) catch {};
 
     const actions = [_]FsAction{
         .{ .overlay_src = .{ .key = "base", .path = "/definitely/not/a/real/lowerdir" } },
@@ -1000,7 +996,7 @@ test "writeDataSourceFromFd cleans temporary file on read failure" {
     const leaked_path = try std.fmt.allocPrint(std.testing.allocator, "/tmp/.libvoid-data/{s}/{d}", .{ instance_id, 0 });
     defer std.testing.allocator.free(leaked_path);
 
-    std.fs.deleteFileAbsolute(leaked_path) catch {};
+    compat.deleteFileAbsolute(leaked_path) catch {};
 
     _ = writeDataSourceFromFd(instance_id, -1, 0) catch {};
     try std.testing.expect(!sourceExists(leaked_path));

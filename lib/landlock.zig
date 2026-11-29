@@ -1,5 +1,6 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const checkErr = @import("utils.zig").checkErr;
 
 const LandlockOptions = @import("config.zig").LandlockOptions;
@@ -120,21 +121,25 @@ pub fn apply(options: LandlockOptions) !void {
     const ruleset_signed: isize = @bitCast(ruleset_rc);
     if (ruleset_signed < 0) return error.LandlockCreateRulesetFailed;
     const ruleset_fd: i32 = @intCast(ruleset_signed);
-    defer std.posix.close(ruleset_fd);
+    defer compat.close(ruleset_fd);
 
     // Add filesystem rules
     for (options.fs_rules) |rule| {
         const flags = accessToFlags(rule.access, abi);
+        const path_z = std.posix.toPosixPath(rule.path) catch {
+            if (rule.try_) continue;
+            return error.LandlockPathOpenFailed;
+        };
         const path_fd = std.posix.openatZ(
             linux.AT.FDCWD,
-            @ptrCast(rule.path.ptr),
+            &path_z,
             .{ .PATH = true, .DIRECTORY = true, .CLOEXEC = true },
             0,
         ) catch {
             if (rule.try_) continue;
             return error.LandlockPathOpenFailed;
         };
-        defer std.posix.close(path_fd);
+        defer compat.close(path_fd);
 
         var path_attr = PathBeneathAttr{
             .allowed_access = flags,

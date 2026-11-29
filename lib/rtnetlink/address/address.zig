@@ -1,15 +1,14 @@
 const std = @import("std");
 const linux = std.os.linux;
 const nalign = @import("../utils.zig").nalign;
-const c = @cImport(@cInclude("linux/rtnetlink.h"));
 const AddressAttr = @import("attrs.zig").AddressAttr;
 
 pub const AddressScope = enum(u8) {
-    Universe = c.RT_SCOPE_UNIVERSE,
-    Site = c.RT_SCOPE_SITE,
-    Link = c.RT_SCOPE_LINK,
-    Host = c.RT_SCOPE_HOST,
-    Nowhere = c.RT_SCOPE_NOWHERE,
+    Universe = 0,
+    Site = 200,
+    Link = 253,
+    Host = 254,
+    Nowhere = 255,
     _,
 };
 

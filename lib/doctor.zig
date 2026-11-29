@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat = @import("compat.zig");
 const landlock = @import("landlock.zig");
 
 pub const KernelVersion = struct {
@@ -238,25 +239,22 @@ fn ns_exists(path: []const u8) bool {
 }
 
 fn file_exists(path: []const u8) bool {
-    const file = std.fs.openFileAbsolute(path, .{}) catch return false;
-    file.close();
+    const file = compat.openFileAbsolute(path, .{}) catch return false;
+    compat.fileClose(file);
     return true;
 }
 
 fn command_exists(cmd: []const u8) bool {
-    var child = std.process.Child.init(&.{ cmd, "--version" }, std.heap.page_allocator);
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
-    const term = child.spawnAndWait() catch return false;
-    return term.Exited == 0;
+    const term = compat.spawnAndWaitIgnore(&.{ cmd, "--version" }) catch return false;
+    return switch (term) {
+        .exited => |code| code == 0,
+        else => false,
+    };
 }
 
 fn read_unpriv_userns_clone() ?bool {
     const path = "/proc/sys/kernel/unprivileged_userns_clone";
-    const file = std.fs.openFileAbsolute(path, .{}) catch return null;
-    defer file.close();
-
-    const content = file.readToEndAlloc(std.heap.page_allocator, 64) catch return null;
+    const content = compat.readFileAbsoluteAlloc(std.heap.page_allocator, path, 64) catch return null;
     defer std.heap.page_allocator.free(content);
 
     const trimmed = std.mem.trim(u8, content, " \n\t\r");
@@ -293,9 +291,7 @@ fn patchDigits(input: []const u8) []const u8 {
 }
 
 fn readSmallFile(allocator: std.mem.Allocator, path: []const u8, limit: usize) !?[]u8 {
-    const file = std.fs.openFileAbsolute(path, .{}) catch return null;
-    defer file.close();
-    return file.readToEndAlloc(allocator, limit) catch return null;
+    return compat.readFileAbsoluteAlloc(allocator, path, limit) catch return null;
 }
 
 fn containsToken(content: []const u8, token: []const u8) bool {

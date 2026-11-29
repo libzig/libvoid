@@ -1,10 +1,8 @@
 const std = @import("std");
 const libvoid = @import("libvoid");
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
 
     std.debug.print("=== Libvoid Isolation Mechanisms Showcase ===\n\n", .{});
 

@@ -1,7 +1,6 @@
 const std = @import("std");
 const nalign = @import("../utils.zig").nalign;
 const linux = std.os.linux;
-const c = @cImport(@cInclude("linux/rtnetlink.h"));
 
 const IFA_ADDRESS: linux.IFA = @enumFromInt(1);
 const IFA_LOCAL: linux.IFA = @enumFromInt(2);

@@ -161,7 +161,7 @@ fn routePacketCountExceeded(current_count: usize) bool {
 
 test "parseMessage returns null for DONE frame" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
-    var buff: [@sizeOf(linux.nlmsghdr)]u8 = [_]u8{0} ** @sizeOf(linux.nlmsghdr);
+    var buff: [@sizeOf(linux.nlmsghdr)]u8 = @splat(0);
     const hdr = linux.nlmsghdr{
         .len = @intCast(@sizeOf(linux.nlmsghdr)),
         .type = .DONE,
@@ -175,7 +175,7 @@ test "parseMessage returns null for DONE frame" {
 
 test "parseMessage rejects zero-length header" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
-    var buff: [@sizeOf(linux.nlmsghdr)]u8 = [_]u8{0} ** @sizeOf(linux.nlmsghdr);
+    var buff: [@sizeOf(linux.nlmsghdr)]u8 = @splat(0);
     const hdr = linux.nlmsghdr{
         .len = 0,
         .type = .RTM_NEWROUTE,
@@ -190,7 +190,7 @@ test "parseMessage rejects zero-length header" {
 test "parseMessage rejects malformed route attribute length" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(RouteMessage.RouteHeader) + @sizeOf(Attr);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -215,7 +215,7 @@ test "parseMessage rejects malformed route attribute length" {
 test "parseMessage rejects route attribute overrunning frame" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(RouteMessage.RouteHeader) + @sizeOf(Attr);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -240,7 +240,7 @@ test "parseMessage rejects route attribute overrunning frame" {
 test "parseMessage repeated parse/deinit does not leak" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(RouteMessage.RouteHeader);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -266,7 +266,7 @@ test "parseMessage rejects IPv6 gateway payload for unsupported family" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const payload_len = 16;
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(RouteMessage.RouteHeader) + @sizeOf(Attr) + payload_len;
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -291,7 +291,7 @@ test "parseMessage rejects IPv6 gateway payload for unsupported family" {
 test "parseMessage rejects non-zero trailing padding bytes" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(RouteMessage.RouteHeader) + 1;
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -312,7 +312,7 @@ test "parseMessage rejects non-zero trailing padding bytes" {
 test "parseMessage rejects unexpected netlink message type" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(RouteMessage.RouteHeader);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -332,7 +332,7 @@ test "parseMessage rejects unexpected netlink message type" {
 test "parseMessage treats successful ERROR ack as terminator" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(i32);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -352,7 +352,7 @@ test "parseMessage parses destination and preferred source attrs" {
     var get = Get{ .msg = undefined, .nl = undefined, .allocator = std.testing.allocator };
     const attr_size = @sizeOf(Attr) + 4;
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(RouteMessage.RouteHeader) + attr_size + attr_size;
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),

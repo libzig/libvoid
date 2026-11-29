@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat = @import("compat.zig");
 const Container = @import("container.zig");
 const config = @import("config.zig");
 const namespace = @import("namespace.zig");
@@ -15,7 +16,7 @@ pub const Session = struct {
     pid: std.posix.pid_t,
     status: StatusOptions,
     runtime_init: runtime.InitResult,
-    lock_file: ?std.fs.File = null,
+    lock_file: ?std.Io.File = null,
     waited: bool = false,
 
     pub fn runtimeWarnings(self: Session) runtime.InitResult {
@@ -24,7 +25,7 @@ pub const Session = struct {
 
     pub fn deinit(self: *Session) void {
         if (self.lock_file) |f| {
-            f.close();
+            compat.fileClose(f);
         }
         self.container.deinit();
     }
@@ -39,7 +40,7 @@ pub fn spawn(jail_config: JailConfig, allocator: std.mem.Allocator) !Session {
         try openOrCreateAndLockFile(path)
     else
         null;
-    errdefer if (lock_file) |f| f.close();
+    errdefer if (lock_file) |f| compat.fileClose(f);
 
     const runtime_init = runtime.init();
     if (runtime_init.warning_count() > 0) {
@@ -106,21 +107,21 @@ fn signalFd(fd: i32) !void {
 }
 
 fn readOneByte(fd: i32, out: *[1]u8) !usize {
-    return std.posix.read(fd, out);
+    return compat.read(fd, out);
 }
 
 fn writeOneByte(fd: i32, data: *const [1]u8) !usize {
-    return std.posix.write(fd, data);
+    return compat.write(fd, data);
 }
 
-fn openOrCreateAndLockFile(path: []const u8) !std.fs.File {
-    var file = std.fs.openFileAbsolute(path, .{ .mode = .read_only }) catch |err| switch (err) {
-        error.FileNotFound => try std.fs.createFileAbsolute(path, .{ .read = true, .truncate = false }),
+fn openOrCreateAndLockFile(path: []const u8) !std.Io.File {
+    const file = compat.openFileAbsolute(path, .{ .mode = .read_only }) catch |err| switch (err) {
+        error.FileNotFound => try compat.createFileAbsolute(path, .{ .read = true, .truncate = false }),
         else => return err,
     };
 
-    std.posix.flock(file.handle, std.posix.LOCK.EX | std.posix.LOCK.NB) catch |err| {
-        file.close();
+    compat.flock(file.handle, std.posix.LOCK.EX | std.posix.LOCK.NB) catch |err| {
+        compat.fileClose(file);
         return err;
     };
 
@@ -128,45 +129,45 @@ fn openOrCreateAndLockFile(path: []const u8) !std.fs.File {
 }
 
 fn lockPathForTest(allocator: std.mem.Allocator) ![]u8 {
-    return std.fmt.allocPrint(allocator, "/tmp/libvoid-session-lock-test-{}", .{std.time.nanoTimestamp()});
+    return std.fmt.allocPrint(allocator, "/tmp/libvoid-session-lock-test-{}", .{compat.nanoTimestamp()});
 }
 
 test "signalFd writes supervisor sync byte" {
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
-    defer std.posix.close(pipefds[1]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
+    defer compat.close(pipefds[1]);
 
     try signalFd(pipefds[1]);
 
     var byte: [1]u8 = undefined;
-    _ = try std.posix.read(pipefds[0], &byte);
+    _ = try compat.read(pipefds[0], &byte);
     try std.testing.expectEqual(@as(u8, 1), byte[0]);
 }
 
 test "waitForFd consumes supervisor unblock byte" {
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
-    defer std.posix.close(pipefds[1]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
+    defer compat.close(pipefds[1]);
 
     const one = [_]u8{1};
-    _ = try std.posix.write(pipefds[1], &one);
+    _ = try compat.write(pipefds[1], &one);
     try waitForFd(pipefds[0]);
 }
 
 test "waitForFd rejects unexpected sync byte" {
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
-    defer std.posix.close(pipefds[1]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
+    defer compat.close(pipefds[1]);
 
     const zero = [_]u8{0};
-    _ = try std.posix.write(pipefds[1], &zero);
+    _ = try compat.write(pipefds[1], &zero);
     try std.testing.expectError(error.SyncFdProtocolViolation, waitForFd(pipefds[0]));
 }
 
 test "waitForFd errors on closed writer" {
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
-    std.posix.close(pipefds[1]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
+    compat.close(pipefds[1]);
 
     try std.testing.expectError(error.SyncFdClosed, waitForFd(pipefds[0]));
 }
@@ -174,10 +175,10 @@ test "waitForFd errors on closed writer" {
 test "openOrCreateAndLockFile acquires exclusive lock" {
     const tmp_path = try lockPathForTest(std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
-    defer std.fs.deleteFileAbsolute(tmp_path) catch {};
+    defer compat.deleteFileAbsolute(tmp_path) catch {};
 
-    var file_a = try openOrCreateAndLockFile(tmp_path);
-    defer file_a.close();
+    const file_a = try openOrCreateAndLockFile(tmp_path);
+    defer compat.fileClose(file_a);
 
     try std.testing.expectError(error.WouldBlock, openOrCreateAndLockFile(tmp_path));
 }
@@ -185,13 +186,13 @@ test "openOrCreateAndLockFile acquires exclusive lock" {
 test "openOrCreateAndLockFile can reacquire lock after close" {
     const tmp_path = try lockPathForTest(std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
-    defer std.fs.deleteFileAbsolute(tmp_path) catch {};
+    defer compat.deleteFileAbsolute(tmp_path) catch {};
 
     {
-        var first = try openOrCreateAndLockFile(tmp_path);
-        first.close();
+        const first = try openOrCreateAndLockFile(tmp_path);
+        compat.fileClose(first);
     }
 
-    var second = try openOrCreateAndLockFile(tmp_path);
-    second.close();
+    const second = try openOrCreateAndLockFile(tmp_path);
+    compat.fileClose(second);
 }
