@@ -1,5 +1,6 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 
 pub const CGROUP_PATH = "/sys/fs/cgroup/";
 pub const INFO_PATH = "/var/run/libvoid/containers/";
@@ -23,7 +24,7 @@ pub fn checkErrAllowBusy(val: usize, err: anyerror) !void {
 }
 
 pub fn createDirIfNotExists(path: []const u8) !bool {
-    std.fs.makeDirAbsolute(path) catch |e| {
+    compat.makeDirAbsolute(path) catch |e| {
         return switch (e) {
             error.PathAlreadyExists => false,
             else => e,
@@ -33,12 +34,12 @@ pub fn createDirIfNotExists(path: []const u8) !bool {
 }
 
 pub fn createFileIfNotExists(path: []const u8) !bool {
-    const f = std.fs.createFileAbsolute(path, .{ .exclusive = true }) catch |e| {
+    const f = compat.createFileAbsolute(path, .{ .exclusive = true }) catch |e| {
         return switch (e) {
             error.PathAlreadyExists => false,
             else => e,
         };
     };
-    f.close();
+    compat.fileClose(f);
     return true;
 }

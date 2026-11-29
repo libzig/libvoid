@@ -1,6 +1,5 @@
 const std = @import("std");
 const nalign = @import("../utils.zig").nalign;
-const c = @cImport(@cInclude("linux/rtnetlink.h"));
 
 comptime {
     std.debug.assert(@sizeOf(std.os.linux.rtattr) == @sizeOf(RtAttr));
@@ -12,34 +11,34 @@ pub const RtAttr = packed struct {
 };
 
 pub const AttrType = enum(u16) {
-    Unspec = c.RTA_UNSPEC,
-    Dst = c.RTA_DST,
-    Src = c.RTA_SRC,
-    Iif = c.RTA_IIF,
-    Oif = c.RTA_OIF,
-    Gateway = c.RTA_GATEWAY,
-    Priority = c.RTA_PRIORITY,
-    Prefsrc = c.RTA_PREFSRC,
-    Metrics = c.RTA_METRICS,
-    Multipath = c.RTA_MULTIPATH,
-    Flow = c.RTA_FLOW,
-    CacheInfo = c.RTA_CACHEINFO,
-    Table = c.RTA_TABLE,
-    Mark = c.RTA_MARK,
-    Stats = c.RTA_MFC_STATS,
-    Via = c.RTA_VIA,
-    NewDst = c.RTA_NEWDST,
-    Pref = c.RTA_PREF,
-    Type = c.RTA_ENCAP_TYPE,
-    Encap = c.RTA_ENCAP,
-    Expires = c.RTA_EXPIRES,
-    Pad = c.RTA_PAD,
-    Uid = c.RTA_UID,
-    Propagate = c.RTA_TTL_PROPAGATE,
-    Proto = c.RTA_IP_PROTO,
-    Sport = c.RTA_SPORT,
-    Dport = c.RTA_DPORT,
-    Id = c.RTA_NH_ID,
+    Unspec = 0,
+    Dst = 1,
+    Src = 2,
+    Iif = 3,
+    Oif = 4,
+    Gateway = 5,
+    Priority = 6,
+    Prefsrc = 7,
+    Metrics = 8,
+    Multipath = 9,
+    Flow = 11,
+    CacheInfo = 12,
+    Table = 15,
+    Mark = 16,
+    Stats = 17,
+    Via = 18,
+    NewDst = 19,
+    Pref = 20,
+    Type = 21,
+    Encap = 22,
+    Expires = 23,
+    Pad = 24,
+    Uid = 25,
+    Propagate = 26,
+    Proto = 27,
+    Sport = 28,
+    Dport = 29,
+    Id = 30,
 };
 /// Route attribute payloads currently model IPv4 fields only.
 /// IPv6 route families are rejected by route parser validation.

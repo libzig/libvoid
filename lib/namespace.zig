@@ -1,16 +1,15 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const checkErr = @import("utils.zig").checkErr;
-const c = @cImport({
-    @cInclude("signal.h");
-    @cInclude("sys/wait.h");
-});
 
 const IsolationOptions = @import("config.zig").IsolationOptions;
 const NamespaceFds = @import("config.zig").NamespaceFds;
 
+const SIGCHLD_FLAG: u32 = @intFromEnum(linux.SIG.CHLD);
+
 pub fn computeCloneFlags(isolation: IsolationOptions) u32 {
-    var flags: u32 = c.SIGCHLD;
+    var flags: u32 = SIGCHLD_FLAG;
     if (isolation.user) flags |= linux.CLONE.NEWUSER;
     if (isolation.net) flags |= linux.CLONE.NEWNET;
     if (isolation.mount) flags |= linux.CLONE.NEWNS;
@@ -81,30 +80,30 @@ fn writeUserMappings(
 
     // Step 1: MUST write to setgroups FIRST (required by kernel before gid_map)
     // This disables setgroups() in the user namespace for security
-    if (std.fs.openFileAbsolute(setgroups_path, .{ .mode = .write_only })) |setgroups_file| {
-        defer setgroups_file.close();
-        _ = setgroups_file.write("deny\n") catch {};
+    if (compat.openFileAbsolute(setgroups_path, .{ .mode = .write_only })) |setgroups_file| {
+        defer compat.fileClose(setgroups_file);
+        compat.fileWriteAll(setgroups_file, "deny\n") catch {};
     } else |_| {}
 
     // Step 2: Write uid_map (map root in namespace to current user outside)
     {
-        const uid_map = try std.fs.openFileAbsolute(uidmap_path, .{ .mode = .write_only });
-        defer uid_map.close();
-        _ = try uid_map.write(uid_line);
+        const uid_map = try compat.openFileAbsolute(uidmap_path, .{ .mode = .write_only });
+        defer compat.fileClose(uid_map);
+        try compat.fileWriteAll(uid_map, uid_line);
     }
 
     // Step 3: Write gid_map (must come AFTER setgroups and uid_map)
     {
-        const gid_map = try std.fs.openFileAbsolute(gidmap_path, .{ .mode = .write_only });
-        defer gid_map.close();
-        _ = try gid_map.write(gid_line);
+        const gid_map = try compat.openFileAbsolute(gidmap_path, .{ .mode = .write_only });
+        defer compat.fileClose(gid_map);
+        try compat.fileWriteAll(gid_map, gid_line);
     }
 }
 
 fn writeFileAbsolute(path: []const u8, content: []const u8) !void {
-    const file = try std.fs.openFileAbsolute(path, .{ .mode = .write_only });
-    defer file.close();
-    _ = try file.write(content);
+    const file = try compat.openFileAbsolute(path, .{ .mode = .write_only });
+    defer compat.fileClose(file);
+    try compat.fileWriteAll(file, content);
 }
 
 pub fn assertUserNsDisabled() !void {
@@ -119,10 +118,7 @@ pub fn userNsDisabledOnHost() ?bool {
 }
 
 fn readBoolSysctlZeroIsTrue(path: []const u8) ?bool {
-    const file = std.fs.openFileAbsolute(path, .{}) catch return null;
-    defer file.close();
-
-    const content = file.readToEndAlloc(std.heap.page_allocator, 64) catch return null;
+    const content = compat.readFileAbsoluteAlloc(std.heap.page_allocator, path, 64) catch return null;
     defer std.heap.page_allocator.free(content);
 
     const trimmed = std.mem.trim(u8, content, " \n\t\r");
@@ -131,16 +127,15 @@ fn readBoolSysctlZeroIsTrue(path: []const u8) ?bool {
 }
 
 fn probeUserNsDisabled() !bool {
-    const child_pid = std.posix.fork() catch return error.UserNsStateUnknown;
+    const child_pid = compat.fork() catch return error.UserNsStateUnknown;
     if (child_pid == 0) {
-        checkErr(linux.unshare(linux.CLONE.NEWUSER), error.UnshareFailed) catch std.posix.exit(0);
-        std.posix.exit(1);
+        checkErr(linux.unshare(linux.CLONE.NEWUSER), error.UnshareFailed) catch compat.exit(0);
+        compat.exit(1);
     }
 
-    const wait_res = std.posix.waitpid(child_pid, 0);
-    const status = @as(c_int, @bitCast(wait_res.status));
-    if (c.WIFEXITED(status)) {
-        const code = c.WEXITSTATUS(status);
+    const wait_res = compat.waitpid(child_pid, 0);
+    if (linux.W.IFEXITED(wait_res.status)) {
+        const code = linux.W.EXITSTATUS(wait_res.status);
         if (code == 0) return true;
         if (code == 1) return false;
     }
@@ -162,7 +157,7 @@ test "computeCloneFlags includes all namespace flags by default" {
     try std.testing.expect((flags & linux.CLONE.NEWUTS) != 0);
     try std.testing.expect((flags & linux.CLONE.NEWIPC) != 0);
     try std.testing.expect((flags & linux.CLONE.NEWCGROUP) == 0);
-    try std.testing.expect((flags & c.SIGCHLD) != 0);
+    try std.testing.expect((flags & SIGCHLD_FLAG) != 0);
 }
 
 test "computeCloneFlags respects disabled namespaces" {
@@ -177,7 +172,7 @@ test "computeCloneFlags respects disabled namespaces" {
     });
 
     try std.testing.expect((flags & linux.CLONE.NEWUSER) == 0);
-    try std.testing.expect((flags & c.SIGCHLD) != 0);
+    try std.testing.expect((flags & SIGCHLD_FLAG) != 0);
     try std.testing.expect((flags & linux.CLONE.NEWNET) == 0);
     try std.testing.expect((flags & linux.CLONE.NEWNS) == 0);
     try std.testing.expect((flags & linux.CLONE.NEWPID) == 0);

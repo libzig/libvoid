@@ -1,5 +1,6 @@
 const std = @import("std");
 const libvoid = @import("libvoid");
+const compat = libvoid.compat;
 const linux = std.os.linux;
 const posix = std.posix;
 
@@ -47,14 +48,14 @@ fn runTest(allocator: std.mem.Allocator, label: []const u8, iso: libvoid.Isolati
 
     try libvoid.validate(config);
 
-    const sync_pipe = try posix.pipe();
-    const done_pipe = try posix.pipe();
+    const sync_pipe = try compat.pipe();
+    const done_pipe = try compat.pipe();
 
-    const pid = try posix.fork();
+    const pid = try compat.fork();
 
     if (pid == 0) {
-        posix.close(sync_pipe[0]);
-        posix.close(done_pipe[1]);
+        compat.close(sync_pipe[0]);
+        compat.close(done_pipe[1]);
 
         const sync = libvoid.UsernsSync{
             .ready_fd = sync_pipe[1],
@@ -63,7 +64,7 @@ fn runTest(allocator: std.mem.Allocator, label: []const u8, iso: libvoid.Isolati
 
         libvoid.applyIsolationInChildSync(config, allocator, sync) catch |err| {
             writeLog("{s} FAILED: {}\n", .{ label, err });
-            posix.exit(1);
+            compat.exit(1);
         };
 
         const envp = [_:null]?[*:0]const u8{null};
@@ -76,34 +77,27 @@ fn runTest(allocator: std.mem.Allocator, label: []const u8, iso: libvoid.Isolati
 
         const err = linux.execve("/bin/sh", &argv, &envp);
         writeLog("{s} execve failed: {}\n", .{ label, err });
-        posix.exit(127);
+        compat.exit(127);
     }
 
     // Parent
-    posix.close(sync_pipe[1]);
-    posix.close(done_pipe[0]);
+    compat.close(sync_pipe[1]);
+    compat.close(done_pipe[0]);
 
     var buf: [1]u8 = undefined;
-    _ = posix.read(sync_pipe[0], &buf) catch {};
-    posix.close(sync_pipe[0]);
+    _ = compat.read(sync_pipe[0], &buf) catch {};
+    compat.close(sync_pipe[0]);
 
     libvoid.namespace.writeUserRootMappings(allocator, pid) catch |err| {
         std.debug.print("  writeUserRootMappings failed: {}\n", .{err});
-        posix.exit(1);
+        compat.exit(1);
     };
 
-    _ = posix.write(done_pipe[1], &[_]u8{1}) catch {};
-    posix.close(done_pipe[1]);
+    _ = compat.write(done_pipe[1], &[_]u8{1}) catch {};
+    compat.close(done_pipe[1]);
 
-    const wait_result = posix.waitpid(pid, 0);
-    const c = @cImport(@cInclude("sys/wait.h"));
-    const status = @as(c_int, @bitCast(wait_result.status));
-    const exit_code: u8 = if (c.WIFEXITED(status))
-        @intCast(c.WEXITSTATUS(status))
-    else if (c.WIFSIGNALED(status))
-        @intCast((128 + c.WTERMSIG(status)) & 0xff)
-    else
-        1;
+    const wait_result = compat.waitpid(pid, 0);
+    const exit_code: u8 = compat.decodeWaitStatus(wait_result.status) catch 1;
 
     if (exit_code == 0)
         std.debug.print("  PASS (exit=0)\n", .{})
@@ -112,11 +106,14 @@ fn runTest(allocator: std.mem.Allocator, label: []const u8, iso: libvoid.Isolati
 }
 
 fn writeLog(comptime fmt: []const u8, args: anytype) void {
-    const f = std.fs.openFileAbsolute("/tmp/libvoid-test.log", .{ .mode = .write_only }) catch
-        std.fs.createFileAbsolute("/tmp/libvoid-test.log", .{}) catch return;
-    defer f.close();
-    f.seekFromEnd(0) catch {};
+    const fd = std.posix.openatZ(
+        linux.AT.FDCWD,
+        "/tmp/libvoid-test.log",
+        .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true },
+        0o644,
+    ) catch return;
+    defer compat.close(fd);
     var buf: [512]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    _ = f.write(msg) catch {};
+    _ = compat.write(fd, msg) catch {};
 }

@@ -1,11 +1,8 @@
 const std = @import("std");
 const log = std.log;
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const checkErr = @import("utils.zig").checkErr;
-const c = @cImport({
-    @cInclude("signal.h");
-    @cInclude("sys/wait.h");
-});
 const Net = @import("network.zig");
 const Cgroup = @import("cgroup.zig");
 const Fs = @import("fs.zig");
@@ -29,10 +26,10 @@ const ChildProcessArgs = struct {
 };
 
 const Container = @This();
-var pid1_forward_target: c.sig_atomic_t = 0;
-const FORWARDED_SIGNALS = [_]c_int{ c.SIGTERM, c.SIGINT, c.SIGHUP, c.SIGQUIT, c.SIGUSR1, c.SIGUSR2 };
+var pid1_forward_target: i32 = 0;
+const FORWARDED_SIGNALS = [_]std.posix.SIG{ .TERM, .INT, .HUP, .QUIT, .USR1, .USR2 };
 
-fn signalSetContains(signals: []const c_int, sig: c_int) bool {
+fn signalSetContains(signals: []const std.posix.SIG, sig: std.posix.SIG) bool {
     for (signals) |item| {
         if (item == sig) return true;
     }
@@ -160,8 +157,8 @@ pub fn spawn(self: *Container) !linux.pid_t {
             parent_write_open = false;
             _ = linux.close(childp_args.setup_pipe[0]);
             parent_setup_read_open = false;
-            std.posix.kill(pid, std.posix.SIG.KILL) catch {};
-            _ = std.posix.waitpid(pid, 0);
+            std.posix.kill(pid, .KILL) catch {};
+            _ = compat.waitpid(pid, 0);
             return err;
         };
     }
@@ -188,20 +185,20 @@ pub fn spawn(self: *Container) !linux.pid_t {
 }
 
 fn killAndReapChild(pid: linux.pid_t) void {
-    std.posix.kill(pid, std.posix.SIG.KILL) catch {};
-    _ = std.posix.waitpid(pid, 0);
+    std.posix.kill(pid, .KILL) catch {};
+    _ = compat.waitpid(pid, 0);
 }
 
 pub fn wait(self: *Container, pid: linux.pid_t) !u8 {
     defer self.fs.cleanupRuntimeArtifacts();
-    const wait_res = std.posix.waitpid(pid, 0);
+    const wait_res = compat.waitpid(pid, 0);
     return decodeWaitStatus(wait_res.status);
 }
 
 // initializes the container environment
 // and executes the user passed cmd
 fn execCmd(self: *Container, uid: linux.uid_t, gid: linux.gid_t, setup_ready_fd: ?i32) !void {
-    const old_cwd = std.process.getCwdAlloc(self.allocator) catch null;
+    const old_cwd = compat.getcwdAlloc(self.allocator) catch null;
     defer if (old_cwd) |cwd| self.allocator.free(cwd);
 
     try process_exec.prepare(uid, gid, self.process, self.security, self.namespace_fds);
@@ -246,29 +243,25 @@ fn waitForFd(fd: i32) !void {
 }
 
 fn readOneByte(fd: i32, out: *[1]u8) !usize {
-    return std.posix.read(fd, out);
+    return compat.read(fd, out);
 }
 
 fn writeOneByte(fd: i32, data: *const [1]u8) !usize {
-    return std.posix.write(fd, data);
+    return compat.write(fd, data);
 }
 
-fn applyWorkingDirectory(process: ProcessOptions, allocator: std.mem.Allocator, old_cwd: ?[]const u8) !void {
+fn applyWorkingDirectory(process: ProcessOptions, _: std.mem.Allocator, old_cwd: ?[]const u8) !void {
     if (process.chdir) |target| {
-        std.posix.chdir(target) catch return error.ChdirFailed;
+        compat.chdir(target) catch return error.ChdirFailed;
         return;
     }
 
-    const home = std.process.getEnvVarOwned(allocator, "HOME") catch |err| switch (err) {
-        error.EnvironmentVariableNotFound => null,
-        else => return err,
-    };
-    defer if (home) |path| allocator.free(path);
+    const home = compat.getenv("HOME");
 
     const candidates = workingDirectoryCandidates(old_cwd, home);
     for (candidates) |candidate| {
         const path = candidate orelse continue;
-        std.posix.chdir(path) catch continue;
+        compat.chdir(path) catch continue;
         return;
     }
 
@@ -299,12 +292,12 @@ export fn childFn(a: usize) u8 {
             childExit(127);
         };
 
-        const pid = std.posix.fork() catch {
+        const pid = compat.fork() catch {
             childExit(127);
         };
 
         if (pid != 0) {
-            const wait_res = std.posix.waitpid(pid, 0);
+            const wait_res = compat.waitpid(pid, 0);
             const code = decodeWaitStatus(wait_res.status) catch 127;
             childExit(code);
         }
@@ -339,7 +332,7 @@ export fn childFn(a: usize) u8 {
 }
 
 fn execAsPid1(self: *Container, uid: linux.uid_t, gid: linux.gid_t, setup_ready_fd: ?i32) !u8 {
-    const child_pid = try std.posix.fork();
+    const child_pid = try compat.fork();
     if (child_pid == 0) {
         self.execCmd(uid, gid, setup_ready_fd) catch {
             childExit(127);
@@ -347,7 +340,7 @@ fn execAsPid1(self: *Container, uid: linux.uid_t, gid: linux.gid_t, setup_ready_
         childExit(0);
     }
 
-    std.posix.setpgid(child_pid, child_pid) catch {};
+    compat.setpgid(child_pid, child_pid) catch {};
     try installPid1SignalForwarding(child_pid);
     defer resetPid1SignalForwarding();
 
@@ -360,17 +353,13 @@ fn installPid1SignalForwarding(child_pid: linux.pid_t) !void {
     pid1_forward_target = @intCast(child_pid);
     errdefer resetPid1SignalForwarding();
 
-    // std.posix.sigaction instead of the translate-c'd signal()/SIG_ERR pair:
-    // the C SIG_ERR macro casts -1 to a function pointer, which Zig rejects at
-    // comptime on targets where function pointers need alignment (aarch64).
-    // SA.RESTART matches the BSD semantics glibc's signal() installs.
     const act = std.posix.Sigaction{
         .handler = .{ .handler = pid1ForwardSignalHandler },
         .mask = std.posix.sigemptyset(),
         .flags = std.posix.SA.RESTART,
     };
     for (FORWARDED_SIGNALS) |sig| {
-        std.posix.sigaction(@intCast(sig), &act, null);
+        std.posix.sigaction(sig, &act, null);
     }
 }
 
@@ -381,22 +370,22 @@ fn resetPid1SignalForwarding() void {
         .flags = 0,
     };
     for (FORWARDED_SIGNALS) |sig| {
-        std.posix.sigaction(@intCast(sig), &act, null);
+        std.posix.sigaction(sig, &act, null);
     }
     pid1_forward_target = 0;
 }
 
-fn pid1ForwardSignalHandler(sig: c_int) callconv(.c) void {
+fn pid1ForwardSignalHandler(sig: std.posix.SIG) callconv(.c) void {
     const target: linux.pid_t = @intCast(pid1_forward_target);
     if (target <= 0) return;
-    if (c.kill(-target, sig) == -1) {
-        _ = c.kill(target, sig);
+    if (linux.errno(linux.kill(-target, sig)) != .SUCCESS) {
+        _ = linux.kill(target, sig);
     }
 }
 
 fn waitMainChildAsPid1(main_child_pid: linux.pid_t) !u8 {
     while (true) {
-        const wait_res = std.posix.waitpid(-1, 0);
+        const wait_res = compat.waitpid(-1, 0);
         if (wait_res.pid == main_child_pid) {
             return decodeWaitStatus(wait_res.status);
         }
@@ -405,7 +394,7 @@ fn waitMainChildAsPid1(main_child_pid: linux.pid_t) !u8 {
 
 fn reapChildrenNonBlocking() void {
     while (true) {
-        const res = std.posix.waitpid(-1, std.posix.W.NOHANG);
+        const res = compat.waitpid(-1, std.posix.W.NOHANG);
         if (res.pid <= 0) break;
     }
 }
@@ -415,15 +404,7 @@ fn childExit(code: u8) noreturn {
 }
 
 fn decodeWaitStatus(status_bits: u32) !u8 {
-    const status = @as(c_int, @bitCast(status_bits));
-    if (c.WIFEXITED(status)) {
-        return @intCast(c.WEXITSTATUS(status));
-    }
-    if (c.WIFSIGNALED(status)) {
-        const sig = c.WTERMSIG(status);
-        return @intCast((128 + sig) & 0xff);
-    }
-    return error.WaitFailed;
+    return compat.decodeWaitStatus(status_bits);
 }
 
 pub fn deinit(self: *Container) void {
@@ -437,7 +418,7 @@ pub fn deinit(self: *Container) void {
 }
 
 pub fn makeInstanceId(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    const now_i128 = std.time.nanoTimestamp();
+    const now_i128 = compat.nanoTimestamp();
     const now: u64 = @truncate(@as(u128, @bitCast(now_i128)));
     const pid: u64 = @intCast(linux.getpid());
     const hashed = std.hash.Wyhash.hash(0, name);
@@ -451,10 +432,10 @@ test "forwarded signal set includes common termination signals" {
     var has_hup = false;
     var has_quit = false;
     for (FORWARDED_SIGNALS) |sig| {
-        if (sig == c.SIGTERM) has_term = true;
-        if (sig == c.SIGINT) has_int = true;
-        if (sig == c.SIGHUP) has_hup = true;
-        if (sig == c.SIGQUIT) has_quit = true;
+        if (sig == .TERM) has_term = true;
+        if (sig == .INT) has_int = true;
+        if (sig == .HUP) has_hup = true;
+        if (sig == .QUIT) has_quit = true;
     }
     try std.testing.expect(has_term);
     try std.testing.expect(has_int);
@@ -463,48 +444,48 @@ test "forwarded signal set includes common termination signals" {
 }
 
 test "forwarded signal set excludes SIGCHLD and uncatchable signals" {
-    try std.testing.expect(!signalSetContains(&FORWARDED_SIGNALS, c.SIGCHLD));
-    try std.testing.expect(!signalSetContains(&FORWARDED_SIGNALS, c.SIGKILL));
-    try std.testing.expect(!signalSetContains(&FORWARDED_SIGNALS, c.SIGSTOP));
+    try std.testing.expect(!signalSetContains(&FORWARDED_SIGNALS, .CHLD));
+    try std.testing.expect(!signalSetContains(&FORWARDED_SIGNALS, .KILL));
+    try std.testing.expect(!signalSetContains(&FORWARDED_SIGNALS, .STOP));
 }
 
 test "waitForFd consumes synchronization byte" {
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
-    defer std.posix.close(pipefds[1]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
+    defer compat.close(pipefds[1]);
 
     const one = [_]u8{1};
-    _ = try std.posix.write(pipefds[1], &one);
+    _ = try compat.write(pipefds[1], &one);
     try waitForFd(pipefds[0]);
 }
 
 test "waitForFd errors when synchronization writer is closed" {
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
-    std.posix.close(pipefds[1]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
+    compat.close(pipefds[1]);
 
     try std.testing.expectError(error.SyncFdClosed, waitForFd(pipefds[0]));
 }
 
 test "waitForFd rejects unexpected synchronization byte" {
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
-    defer std.posix.close(pipefds[1]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
+    defer compat.close(pipefds[1]);
 
     const zero = [_]u8{0};
-    _ = try std.posix.write(pipefds[1], &zero);
+    _ = try compat.write(pipefds[1], &zero);
     try std.testing.expectError(error.SyncFdProtocolViolation, waitForFd(pipefds[0]));
 }
 
 test "killAndReapChild terminates child process" {
-    const pid = try std.posix.fork();
+    const pid = try compat.fork();
     if (pid == 0) {
         _ = linux.syscall0(.pause);
         childExit(0);
     }
 
     killAndReapChild(pid);
-    try std.testing.expectError(error.ProcessNotFound, std.posix.kill(pid, 0));
+    try std.testing.expectEqual(linux.E.SRCH, linux.errno(linux.syscall2(.kill, @as(usize, @bitCast(@as(isize, pid))), 0)));
 }
 
 test "workingDirectoryCandidates prioritizes old cwd then home then root" {

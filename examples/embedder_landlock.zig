@@ -51,5 +51,5 @@ pub fn main() !void {
 
     const all_pass = o1.exit_code == 0 and o2.exit_code == 0 and o3.exit_code == 0;
     std.debug.print("\n{s}\n", .{if (all_pass) "All Landlock tests passed." else "Some tests FAILED."});
-    if (!all_pass) std.posix.exit(1);
+    if (!all_pass) std.process.exit(1);
 }

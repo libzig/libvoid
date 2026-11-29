@@ -2,14 +2,10 @@ const std = @import("std");
 const link = @import("../link.zig");
 const linux = std.os.linux;
 const nalign = @import("../../utils.zig").nalign;
-const c = @cImport({
-    @cInclude("linux/if_link.h");
-    @cInclude("linux/veth.h");
-});
 
-const LinkInfoKind: linux.IFLA = @enumFromInt(c.IFLA_INFO_KIND);
-const LinkInfoData: linux.IFLA = @enumFromInt(c.IFLA_INFO_DATA);
-const VethInfoPeer: linux.IFLA = @enumFromInt(c.VETH_INFO_PEER);
+const LinkInfoKind: linux.IFLA = @enumFromInt(1); // IFLA_INFO_KIND
+const LinkInfoData: linux.IFLA = @enumFromInt(2); // IFLA_INFO_DATA
+const VethInfoPeer: linux.IFLA = @enumFromInt(1); // VETH_INFO_PEER
 
 const Kind = enum {
     veth,

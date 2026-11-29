@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat = @import("compat.zig");
 const utils = @import("utils.zig");
 
 pub const InitWarning = enum {
@@ -11,7 +12,7 @@ pub const InitWarning = enum {
 };
 
 pub const InitResult = struct {
-    warnings: std.EnumSet(InitWarning) = std.EnumSet(InitWarning).initEmpty(),
+    warnings: std.EnumSet(InitWarning) = .empty,
 
     pub fn ok(self: InitResult) bool {
         return self.warning_count() == 0;
@@ -38,7 +39,7 @@ pub fn init() InitResult {
     if (!cgroup_ready) return result;
 
     const root_cgroup = path ++ "cgroup.subtree_control";
-    var root_cgroup_file = std.fs.openFileAbsolute(root_cgroup, .{ .mode = .write_only }) catch |err| {
+    const root_cgroup_file = compat.openFileAbsolute(root_cgroup, .{ .mode = .write_only }) catch |err| {
         record_warning(
             &result,
             .CgroupControllerUnavailable,
@@ -47,9 +48,9 @@ pub fn init() InitResult {
         );
         return result;
     };
-    defer root_cgroup_file.close();
+    defer compat.fileClose(root_cgroup_file);
 
-    root_cgroup_file.writeAll("+cpu +memory +pids") catch |err| {
+    compat.fileWriteAll(root_cgroup_file, "+cpu +memory +pids") catch |err| {
         record_warning(
             &result,
             .CgroupControllerWriteFailed,

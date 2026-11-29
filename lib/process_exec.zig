@@ -1,7 +1,7 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const checkErr = @import("utils.zig").checkErr;
-const c = @cImport(@cInclude("signal.h"));
 
 const namespace = @import("namespace.zig");
 const namespace_sequence = @import("namespace_sequence.zig");
@@ -29,10 +29,10 @@ pub fn prepare(
     }
 
     if (process.new_session) {
-        _ = std.posix.setsid() catch return error.SetSidFailed;
+        _ = compat.setsid() catch return error.SetSidFailed;
     }
     if (process.die_with_parent) {
-        try checkErr(linux.prctl(@intFromEnum(linux.PR.SET_PDEATHSIG), @as(usize, @intCast(c.SIGKILL)), 0, 0, 0), error.PrctlFailed);
+        try checkErr(linux.prctl(@intFromEnum(linux.PR.SET_PDEATHSIG), @as(usize, @intFromEnum(linux.SIG.KILL)), 0, 0, 0), error.PrctlFailed);
     }
     if (security.no_new_privs) {
         try checkErr(linux.prctl(@intFromEnum(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0), error.NoNewPrivsFailed);
@@ -81,20 +81,20 @@ pub fn exec(
     defer if (owns_exec_argv) allocator.free(exec_argv);
 
     var env_map = if (process.clear_env)
-        std.process.EnvMap.init(allocator)
+        std.process.Environ.Map.init(allocator)
     else
-        try std.process.getEnvMap(allocator);
+        try compat.getEnvMap(allocator);
     defer env_map.deinit();
 
     for (process.unset_env) |key| {
-        env_map.remove(key);
+        _ = env_map.swapRemove(key);
     }
     for (process.set_env) |entry| {
         try env_map.put(entry.key, entry.value);
     }
 
     var cwd_buf: [std.posix.PATH_MAX]u8 = undefined;
-    if (std.posix.getcwd(&cwd_buf)) |cwd| {
+    if (compat.getcwd(&cwd_buf)) |cwd| {
         try env_map.put("PWD", cwd);
     } else |_| {}
 
@@ -104,15 +104,15 @@ pub fn exec(
 
     const argv_buf = try arena.allocSentinel(?[*:0]const u8, exec_argv.len, null);
     for (exec_argv, 0..) |arg, i| {
-        argv_buf[i] = (try arena.dupeZ(u8, arg)).ptr;
+        argv_buf[i] = (try arena.dupeSentinel(u8, arg, 0)).ptr;
     }
-    const file_z = (try arena.dupeZ(u8, cmd[0])).ptr;
+    const file_z = (try arena.dupeSentinel(u8, cmd[0], 0)).ptr;
 
-    const envp_buf = try std.process.createNullDelimitedEnvMap(arena, &env_map);
+    const envp_buf = try compat.createNullDelimitedEnvMap(arena, &env_map);
 
     closeExtraFds(process.inherit_fds);
 
-    std.posix.execvpeZ_expandArg0(.no_expand, file_z, argv_buf.ptr, envp_buf.ptr) catch return error.CmdFailed;
+    compat.execvpeZ(file_z, argv_buf.ptr, envp_buf.ptr) catch return error.CmdFailed;
 }
 
 fn closeExtraFds(inherit_fds: []const i32) void {
@@ -131,7 +131,7 @@ fn closeExtraFds(inherit_fds: []const i32) void {
     var fd: usize = first_fd;
     while (fd < 65536) : (fd += 1) {
         if (shouldInheritFd(@intCast(fd), inherit_fds)) continue;
-        std.posix.close(@intCast(fd));
+        compat.close(@intCast(fd));
     }
 }
 

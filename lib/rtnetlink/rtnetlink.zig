@@ -1,6 +1,7 @@
 const std = @import("std");
 const log = std.log;
 const linux = std.os.linux;
+const compat = @import("../compat.zig");
 const link = @import("link.zig");
 const addr = @import("address.zig");
 const route = @import("route.zig");
@@ -12,10 +13,10 @@ fd: std.posix.socket_t,
 allocator: std.mem.Allocator,
 
 pub fn init(allocator: std.mem.Allocator) !Self {
-    const fd = try std.posix.socket(linux.AF.NETLINK, linux.SOCK.RAW, linux.NETLINK.ROUTE);
+    const fd = try compat.socket(linux.AF.NETLINK, linux.SOCK.RAW, linux.NETLINK.ROUTE);
     const kernel_addr = linux.sockaddr.nl{ .pid = 0, .groups = 0 };
-    std.posix.bind(fd, @ptrCast(&kernel_addr), @sizeOf(@TypeOf(kernel_addr))) catch {
-        std.posix.close(fd);
+    compat.bind(fd, @ptrCast(&kernel_addr), @sizeOf(@TypeOf(kernel_addr))) catch {
+        compat.close(fd);
         return error.BindFailed;
     };
 
@@ -23,16 +24,16 @@ pub fn init(allocator: std.mem.Allocator) !Self {
 }
 
 pub fn deinit(self: *Self) void {
-    std.posix.close(self.fd);
+    compat.close(self.fd);
 }
 
 pub fn send(self: *Self, msg: []const u8) !void {
-    const sent = try std.posix.send(self.fd, msg, 0);
+    const sent = try compat.send(self.fd, msg, 0);
     if (sent != msg.len) return error.ShortWrite;
 }
 
 pub fn recv(self: *Self, buff: []u8) !usize {
-    const n = try std.posix.recv(self.fd, buff, 0);
+    const n = try compat.recv(self.fd, buff, 0);
     if (n == 0) {
         return error.InvalidResponse;
     }
@@ -41,7 +42,7 @@ pub fn recv(self: *Self, buff: []u8) !usize {
 
 pub fn recv_ack(self: *Self) !void {
     var buff: [512]u8 = std.mem.zeroes([512]u8);
-    const n = try std.posix.recv(self.fd, &buff, 0);
+    const n = try compat.recv(self.fd, &buff, 0);
     if (n < @sizeOf(linux.nlmsghdr)) {
         return error.InvalidResponse;
     }
@@ -105,12 +106,12 @@ fn ackFrameCountExceeded(current_count: usize) bool {
 }
 
 fn countOpenFds() !usize {
-    var dir = try std.fs.openDirAbsolute("/proc/self/fd", .{ .iterate = true });
-    defer dir.close();
+    var dir = try compat.openDirAbsolute("/proc/self/fd", .{ .iterate = true });
+    defer compat.dirClose(dir);
 
     var iter = dir.iterate();
     var count: usize = 0;
-    while (try iter.next()) |_| {
+    while (try iter.next(compat.io())) |_| {
         count += 1;
     }
     return count;
@@ -161,7 +162,7 @@ pub fn routeGet(self: *Self) ![]route.RouteMessage {
 
 test "parseNetlinkErrorCode extracts errno field" {
     const len = @sizeOf(linux.nlmsghdr) + @sizeOf(i32);
-    var buff: [len]u8 = [_]u8{0} ** len;
+    var buff: [len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(len),
@@ -179,13 +180,13 @@ test "parseNetlinkErrorCode extracts errno field" {
 }
 
 test "parseNetlinkErrorCode rejects truncated frame" {
-    var buff: [@sizeOf(linux.nlmsghdr)]u8 = [_]u8{0} ** @sizeOf(linux.nlmsghdr);
+    var buff: [@sizeOf(linux.nlmsghdr)]u8 = @splat(0);
     try std.testing.expectError(error.InvalidResponse, parseNetlinkErrorCode(&buff));
 }
 
 test "parseNetlinkErrorCode rejects non-error header type" {
     const len = @sizeOf(linux.nlmsghdr) + @sizeOf(i32);
-    var buff: [len]u8 = [_]u8{0} ** len;
+    var buff: [len]u8 = @splat(0);
     const hdr = linux.nlmsghdr{
         .len = @intCast(len),
         .type = .DONE,
