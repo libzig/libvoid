@@ -95,6 +95,7 @@ pub const DoctorError = errors.DoctorError;
 pub const Session = session_api.Session;
 pub const namespace = @import("namespace.zig");
 pub const landlock = @import("landlock.zig");
+pub const compat = @import("compat.zig");
 
 /// Launch a jailed process and wait for it to exit. Combines spawn + wait.
 pub fn launch(jail_config: JailConfig, allocator: std.mem.Allocator) LaunchError!RunOutcome {
@@ -523,20 +524,20 @@ pub fn applyIsolationInChildSync(jail_config: JailConfig, allocator: std.mem.All
 
         if (needs_user_ns) {
             // Signal parent: "namespaces created, write uid_map now"
-            _ = try std.posix.write(sync.ready_fd, &[_]u8{1});
-            std.posix.close(sync.ready_fd);
+            _ = try compat.write(sync.ready_fd, &[_]u8{1});
+            compat.close(sync.ready_fd);
 
             // Wait for parent: "uid_map written, continue"
             var buf: [1]u8 = undefined;
-            _ = try std.posix.read(sync.done_fd, &buf);
-            std.posix.close(sync.done_fd);
+            _ = try compat.read(sync.done_fd, &buf);
+            compat.close(sync.done_fd);
 
             // Switch to uid 0 inside namespace
-            try std.posix.setregid(0, 0);
-            try std.posix.setreuid(0, 0);
+            try compat.setregid(0, 0);
+            try compat.setreuid(0, 0);
         } else {
-            std.posix.close(sync.ready_fd);
-            std.posix.close(sync.done_fd);
+            compat.close(sync.ready_fd);
+            compat.close(sync.done_fd);
         }
     } else {
         // Child-only mode (works on permissive kernels without AppArmor userns restrictions)
@@ -546,28 +547,28 @@ pub fn applyIsolationInChildSync(jail_config: JailConfig, allocator: std.mem.All
 
             try checkErr(linux.unshare(linux.CLONE.NEWUSER), error.UnshareUserNsFailed);
 
-            if (std.fs.openFileAbsolute("/proc/self/setgroups", .{ .mode = .write_only })) |f| {
-                defer f.close();
-                _ = f.write("deny\n") catch {};
+            if (compat.openFileAbsolute("/proc/self/setgroups", .{ .mode = .write_only })) |f| {
+                defer compat.fileClose(f);
+                compat.fileWriteAll(f, "deny\n") catch {};
             } else |_| {}
 
             {
-                const uid_map = try std.fs.openFileAbsolute("/proc/self/uid_map", .{ .mode = .write_only });
-                defer uid_map.close();
+                const uid_map = try compat.openFileAbsolute("/proc/self/uid_map", .{ .mode = .write_only });
+                defer compat.fileClose(uid_map);
                 var buf: [64]u8 = undefined;
                 const line = try std.fmt.bufPrint(&buf, "0 {} 1\n", .{uid});
-                _ = try uid_map.write(line);
+                try compat.fileWriteAll(uid_map, line);
             }
             {
-                const gid_map = try std.fs.openFileAbsolute("/proc/self/gid_map", .{ .mode = .write_only });
-                defer gid_map.close();
+                const gid_map = try compat.openFileAbsolute("/proc/self/gid_map", .{ .mode = .write_only });
+                defer compat.fileClose(gid_map);
                 var buf: [64]u8 = undefined;
                 const line = try std.fmt.bufPrint(&buf, "0 {} 1\n", .{gid});
-                _ = try gid_map.write(line);
+                try compat.fileWriteAll(gid_map, line);
             }
 
-            try std.posix.setregid(0, 0);
-            try std.posix.setreuid(0, 0);
+            try compat.setregid(0, 0);
+            try compat.setreuid(0, 0);
         }
 
         // Create other namespaces separately
@@ -586,11 +587,11 @@ pub fn applyIsolationInChildSync(jail_config: JailConfig, allocator: std.mem.All
 
     // PID namespace requires a second fork - the child becomes PID 1
     if (jail_config.isolation.pid and jail_config.namespace_fds.pid == null) {
-        const pid = try std.posix.fork();
+        const pid = try compat.fork();
         if (pid != 0) {
-            const wait_res = std.posix.waitpid(pid, 0);
+            const wait_res = compat.waitpid(pid, 0);
             const code = decodeWaitStatus(wait_res.status) catch 127;
-            std.posix.exit(code);
+            compat.exit(code);
         }
     }
 
@@ -609,11 +610,11 @@ pub fn applyIsolationInChildSync(jail_config: JailConfig, allocator: std.mem.All
         try namespace_sequence.preparePidNamespace(jail_config.namespace_fds.pid.?, jail_config.isolation.pid);
 
         if (jail_config.isolation.pid) {
-            const pid = try std.posix.fork();
+            const pid = try compat.fork();
             if (pid != 0) {
-                const wait_res = std.posix.waitpid(pid, 0);
+                const wait_res = compat.waitpid(pid, 0);
                 const code = decodeWaitStatus(wait_res.status) catch 127;
-                std.posix.exit(code);
+                compat.exit(code);
             }
         }
     }
@@ -639,7 +640,7 @@ pub fn applyIsolationInChildSync(jail_config: JailConfig, allocator: std.mem.All
 
     // Change directory if specified
     if (jail_config.process.chdir) |target| {
-        std.posix.chdir(target) catch return error.ChdirFailed;
+        compat.chdir(target) catch return error.ChdirFailed;
     }
 
     // Setup network interface if in network namespace
@@ -663,18 +664,7 @@ pub fn applyIsolationInChildSync(jail_config: JailConfig, allocator: std.mem.All
 
 // Helper function for decoding wait status (used by applyIsolationInChild)
 fn decodeWaitStatus(status_bits: u32) !u8 {
-    const c = @cImport({
-        @cInclude("sys/wait.h");
-    });
-    const status = @as(c_int, @bitCast(status_bits));
-    if (c.WIFEXITED(status)) {
-        return @intCast(c.WEXITSTATUS(status));
-    }
-    if (c.WIFSIGNALED(status)) {
-        const sig = c.WTERMSIG(status);
-        return @intCast((128 + sig) & 0xff);
-    }
-    return error.WaitFailed;
+    return compat.decodeWaitStatus(status_bits);
 }
 
 fn build_shell_cmd(shell_config: ShellConfig, allocator: std.mem.Allocator) ![]const []const u8 {
@@ -2439,8 +2429,6 @@ test "escape: ro-bind mount prevents writes" {
 }
 
 fn integrationTestsEnabled() bool {
-    const value = std.process.getEnvVarOwned(std.heap.page_allocator, "LIBVOID_RUN_INTEGRATION") catch return false;
-    defer std.heap.page_allocator.free(value);
-
+    const value = compat.getenv("LIBVOID_RUN_INTEGRATION") orelse return false;
     return std.mem.eql(u8, value, "1") or std.ascii.eqlIgnoreCase(value, "true");
 }

@@ -1,5 +1,6 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const checkErr = @import("utils.zig").checkErr;
 
 const SecurityOptions = @import("config.zig").SecurityOptions;
@@ -38,8 +39,7 @@ fn applySeccompFilter(filter: []const SeccompInstruction) !void {
 }
 
 fn applySeccompFilterFd(fd: i32, allocator: std.mem.Allocator) !void {
-    var file = std.fs.File{ .handle = fd };
-    const raw = try file.readToEndAlloc(allocator, 1024 * 1024);
+    const raw = try compat.readAllFdAlloc(allocator, fd, 1024 * 1024);
     defer allocator.free(raw);
 
     if (raw.len == 0 or raw.len % @sizeOf(SeccompInstruction) != 0) {

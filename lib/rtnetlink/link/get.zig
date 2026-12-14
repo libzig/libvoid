@@ -190,7 +190,7 @@ fn hasOnlyZeroPadding(bytes: []const u8) bool {
 }
 
 test "parseLinkMessage rejects truncated header" {
-    var buff: [@sizeOf(linux.nlmsghdr)]u8 = [_]u8{0} ** @sizeOf(linux.nlmsghdr);
+    var buff: [@sizeOf(linux.nlmsghdr)]u8 = @splat(0);
     const hdr = linux.nlmsghdr{
         .len = @intCast(@sizeOf(linux.nlmsghdr) - 1),
         .type = .RTM_NEWLINK,
@@ -204,7 +204,7 @@ test "parseLinkMessage rejects truncated header" {
 
 test "parseLinkMessage rejects malformed attribute length" {
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(linux.ifinfomsg) + @sizeOf(linux.rtattr);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -234,7 +234,7 @@ test "parseLinkMessage rejects malformed attribute length" {
 
 test "parseLinkMessage rejects attribute overrunning frame" {
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(linux.ifinfomsg) + @sizeOf(linux.rtattr);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -264,7 +264,7 @@ test "parseLinkMessage rejects attribute overrunning frame" {
 
 test "parseLinkMessage repeated parse/deinit does not leak" {
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(linux.ifinfomsg);
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -295,7 +295,7 @@ test "parseLinkMessage repeated parse/deinit does not leak" {
 test "parseLinkMessage rejects non-null-terminated IFNAME payload" {
     const payload_len = 4;
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(linux.ifinfomsg) + @sizeOf(linux.rtattr) + payload_len;
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),
@@ -329,7 +329,7 @@ test "parseLinkMessage rejects non-null-terminated IFNAME payload" {
 
 test "parseLinkMessage rejects non-zero trailing padding bytes" {
     const total_len = @sizeOf(linux.nlmsghdr) + @sizeOf(linux.ifinfomsg) + 1;
-    var buff: [total_len]u8 = [_]u8{0} ** total_len;
+    var buff: [total_len]u8 = @splat(0);
 
     const hdr = linux.nlmsghdr{
         .len = @intCast(total_len),

@@ -1,5 +1,6 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const FsAction = @import("config.zig").FsAction;
 const fs_actions = @import("fs_actions.zig");
 const mounts = @import("mounts.zig");
@@ -42,11 +43,7 @@ pub fn setup(self: *Fs, mount_fs: bool, use_pivot_root: bool) !void {
         );
         defer std.heap.page_allocator.free(newroot);
 
-        {
-            var root = try std.fs.openDirAbsolute("/", .{});
-            defer root.close();
-            try root.makePath(std.mem.trimLeft(u8, newroot, "/"));
-        }
+        try compat.makePathAbsolute(newroot);
         try mountTmpfs(newroot);
 
         // Execute fs_actions with destinations inside the new root.

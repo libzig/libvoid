@@ -1,18 +1,19 @@
 const std = @import("std");
 const log = std.log;
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const utils = @import("utils.zig");
 const ip = @import("ip.zig");
 
 const NetLink = @import("rtnetlink/rtnetlink.zig");
 const MAX_IFNAME_LEN = 32;
 
-var default_ifname_mutex: std.Thread.Mutex = .{};
-var default_ifname_cache: [MAX_IFNAME_LEN]u8 = [_]u8{0} ** MAX_IFNAME_LEN;
+var default_ifname_mutex: std.Io.Mutex = .init;
+var default_ifname_cache: [MAX_IFNAME_LEN]u8 = @splat(0);
 var default_ifname_cache_len: usize = 0;
 
-var nat_state_mutex: std.Thread.Mutex = .{};
-var nat_ifname_cache: [MAX_IFNAME_LEN]u8 = [_]u8{0} ** MAX_IFNAME_LEN;
+var nat_state_mutex: std.Io.Mutex = .init;
+var nat_ifname_cache: [MAX_IFNAME_LEN]u8 = @splat(0);
 var nat_ifname_cache_len: usize = 0;
 var nat_configured: bool = false;
 
@@ -44,8 +45,8 @@ pub fn setUpBridge(self: *Net) !void {
 pub fn enableNat(self: *Net) !void {
     const default_ifname = try self.getDefaultGatewayIfNameCached();
 
-    nat_state_mutex.lock();
-    defer nat_state_mutex.unlock();
+    nat_state_mutex.lockUncancelable(compat.io());
+    defer nat_state_mutex.unlock(compat.io());
 
     if (!natNeedsReconfigure(nat_configured, nat_ifname_cache[0..nat_ifname_cache_len], default_ifname)) {
         return;
@@ -64,8 +65,8 @@ fn natNeedsReconfigure(is_configured: bool, configured_ifname: []const u8, targe
 }
 
 fn getDefaultGatewayIfNameCached(self: *Net) ![]const u8 {
-    default_ifname_mutex.lock();
-    defer default_ifname_mutex.unlock();
+    default_ifname_mutex.lockUncancelable(compat.io());
+    defer default_ifname_mutex.unlock(compat.io());
 
     if (default_ifname_cache_len != 0) {
         const cached = default_ifname_cache[0..default_ifname_cache_len];
@@ -131,18 +132,12 @@ fn getDefaultGatewayIfName(self: *Net) ![]const u8 {
     return try self.allocator.dupe(u8, resolved_name);
 }
 
-fn if_enable_snat(self: *Net, if_name: []const u8) !void {
-    var check_rule = std.process.Child.init(&.{ "iptables", "-t", "nat", "-C", "POSTROUTING", "-o", if_name, "-j", "MASQUERADE" }, self.allocator);
-    check_rule.stdout_behavior = .Ignore;
-    check_rule.stderr_behavior = .Ignore;
-    const check_rule_res = try check_rule.spawnAndWait();
+fn if_enable_snat(_: *Net, if_name: []const u8) !void {
+    const check_rule_res = try compat.spawnAndWaitIgnore(&.{ "iptables", "-t", "nat", "-C", "POSTROUTING", "-o", if_name, "-j", "MASQUERADE" });
     if (termExitedZero(check_rule_res)) return;
 
     // add rule if it doesn't exist
-    var ch = std.process.Child.init(&.{ "iptables", "-t", "nat", "-A", "POSTROUTING", "-o", if_name, "-j", "MASQUERADE" }, self.allocator);
-    ch.stdout_behavior = .Ignore;
-    ch.stderr_behavior = .Ignore;
-    const term = try ch.spawnAndWait();
+    const term = try compat.spawnAndWaitIgnore(&.{ "iptables", "-t", "nat", "-A", "POSTROUTING", "-o", if_name, "-j", "MASQUERADE" });
     if (!termExitedZero(term)) {
         return error.CmdFailed;
     }
@@ -150,18 +145,18 @@ fn if_enable_snat(self: *Net, if_name: []const u8) !void {
 
 fn termExitedZero(term: std.process.Child.Term) bool {
     return switch (term) {
-        .Exited => |code| code == 0,
+        .exited => |code| code == 0,
         else => false,
     };
 }
 
 fn countOpenFds() !usize {
-    var dir = try std.fs.openDirAbsolute("/proc/self/fd", .{ .iterate = true });
-    defer dir.close();
+    var dir = try compat.openDirAbsolute("/proc/self/fd", .{ .iterate = true });
+    defer compat.dirClose(dir);
 
     var iter = dir.iterate();
     var count: usize = 0;
-    while (try iter.next()) |_| {
+    while (try iter.next(compat.io())) |_| {
         count += 1;
     }
     return count;
@@ -196,8 +191,8 @@ pub fn createVethPair(self: *Net) !void {
 pub fn moveVethToNs(self: *Net, pid: linux.pid_t) !void {
     const pid_netns_path = try std.fmt.allocPrint(self.allocator, "/proc/{}/ns/net", .{pid});
     defer self.allocator.free(pid_netns_path);
-    const pid_netns = try std.fs.openFileAbsolute(pid_netns_path, .{});
-    defer pid_netns.close();
+    const pid_netns = try compat.openFileAbsolute(pid_netns_path, .{});
+    defer compat.fileClose(pid_netns);
 
     const veth_name = try std.fmt.allocPrint(self.allocator, "veth1-{s}", .{self.cid});
     defer self.allocator.free(veth_name);
@@ -258,12 +253,12 @@ fn linkExists(self: *Net, name: []const u8) bool {
 }
 
 pub fn setupDnsResolverConfig(_: *Net, rootfs: []const u8) !void {
-    var rootfs_dir = try std.fs.cwd().openDir(rootfs, .{});
-    var etc_dir = try std.fs.cwd().openDir("/etc", .{});
-    defer rootfs_dir.close();
-    defer etc_dir.close();
+    const rootfs_dir = try compat.openDirCwd(rootfs, .{});
+    const etc_dir = try compat.openDirAbsolute("/etc", .{});
+    defer compat.dirClose(rootfs_dir);
+    defer compat.dirClose(etc_dir);
 
-    try etc_dir.copyFile("resolv.conf", rootfs_dir, "etc/resolv.conf", .{});
+    try etc_dir.copyFile("resolv.conf", rootfs_dir, "etc/resolv.conf", compat.io(), .{});
 }
 
 pub fn deinit(self: *Net) !void {
@@ -309,9 +304,9 @@ test "natNeedsReconfigure returns true for changed ifname" {
 }
 
 test "termExitedZero only treats exited(0) as success" {
-    try std.testing.expect(termExitedZero(.{ .Exited = 0 }));
-    try std.testing.expect(!termExitedZero(.{ .Exited = 1 }));
-    try std.testing.expect(!termExitedZero(.{ .Signal = 9 }));
+    try std.testing.expect(termExitedZero(.{ .exited = 0 }));
+    try std.testing.expect(!termExitedZero(.{ .exited = 1 }));
+    try std.testing.expect(!termExitedZero(.{ .signal = .KILL }));
 }
 
 test "shouldRecordTeardownError ignores not-found" {

@@ -1,6 +1,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const libvoid = @import("libvoid");
+const compat = libvoid.compat;
 
 const Parsed = struct {
     cfg: libvoid.JailConfig,
@@ -31,25 +32,28 @@ const TryOptions = struct {
     unshare_cgroup_try: bool = false,
 };
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
 
-    const argv = try std.process.argsAlloc(allocator);
-    defer std.process.argsFree(allocator, argv);
+    var argv_list: std.ArrayList([]const u8) = .empty;
+    defer argv_list.deinit(allocator);
+    var arg_iter = init.minimal.args.iterate();
+    while (arg_iter.next()) |arg| {
+        try argv_list.append(allocator, arg);
+    }
+    const argv = argv_list.items;
 
     const parse_level_prefix = hasLevelPrefix(argv[1..]);
 
     const parsed = parseBwrapArgs(allocator, argv[1..]) catch |err| {
         if (err == error.HelpRequested) {
             try printUsage();
-            std.posix.exit(0);
+            std.process.exit(0);
         }
 
         try printCliError(err, parse_level_prefix);
         try printUsage();
-        std.posix.exit(2);
+        std.process.exit(2);
     };
     defer parsed.deinit(allocator);
 
@@ -59,7 +63,7 @@ pub fn main() !void {
     const outcome = launch: while (true) {
         libvoid.validate(cfg) catch |err| {
             try printWithPrefix(parsed.level_prefix, "validation failed: {s}\n", .{@errorName(err)});
-            std.posix.exit(2);
+            std.process.exit(2);
         };
 
         const launch_result = libvoid.launch(cfg, allocator);
@@ -73,11 +77,11 @@ pub fn main() !void {
 
             try printWithPrefix(parsed.level_prefix, "launch failed: {s}\n", .{@errorName(err)});
             try printWithPrefix(parsed.level_prefix, "hint: verify required namespaces/capabilities are available on this host\n", .{});
-            std.posix.exit(1);
+            std.process.exit(1);
         }
     };
 
-    std.posix.exit(outcome.exit_code);
+    std.process.exit(outcome.exit_code);
 }
 
 fn parseBwrapArgs(allocator: std.mem.Allocator, raw: []const []const u8) !Parsed {
@@ -163,9 +167,9 @@ fn parseBwrapArgs(allocator: std.mem.Allocator, raw: []const []const u8) !Parsed
 
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return error.HelpRequested;
         if (std.mem.eql(u8, arg, "--version")) {
-            const out = std.fs.File.stdout().deprecatedWriter();
+            const out = compat.FdWriter{ .fd = std.posix.STDOUT_FILENO };
             try out.writeAll("vb 0.0.1\n");
-            std.posix.exit(0);
+            std.process.exit(0);
         }
         if (std.mem.eql(u8, arg, "--level-prefix")) {
             level_prefix = true;
@@ -628,7 +632,7 @@ fn applyTryIsolationSemantics(cfg: *libvoid.JailConfig, try_options: TryOptions)
 }
 
 fn probeUnshare(flag: u32) bool {
-    const child_pid = std.posix.fork() catch return false;
+    const child_pid = compat.fork() catch return false;
     if (child_pid == 0) {
         const rc = linux.unshare(flag);
         const signed: isize = @bitCast(rc);
@@ -636,7 +640,7 @@ fn probeUnshare(flag: u32) bool {
         linux.exit(0);
     }
 
-    const wait_res = std.posix.waitpid(child_pid, 0);
+    const wait_res = compat.waitpid(child_pid, 0);
     const status = wait_res.status;
     if ((status & 0x7f) == 0) {
         return ((status >> 8) & 0xff) == 0;
@@ -648,7 +652,7 @@ fn probeUserIsolationPath() bool {
     const uid = linux.getuid();
     const gid = linux.getgid();
 
-    const child_pid = std.posix.fork() catch return false;
+    const child_pid = compat.fork() catch return false;
     if (child_pid == 0) {
         const unshare_res = linux.unshare(linux.CLONE.NEWUSER);
         const unshare_signed: isize = @bitCast(unshare_res);
@@ -663,24 +667,24 @@ fn probeUserIsolationPath() bool {
             linux.exit(1);
         };
 
-        if (std.fs.openFileAbsolute("/proc/self/setgroups", .{ .mode = .write_only })) |setgroups_file| {
-            defer setgroups_file.close();
-            _ = setgroups_file.write("deny\n") catch {};
+        if (compat.openFileAbsolute("/proc/self/setgroups", .{ .mode = .write_only })) |setgroups_file| {
+            defer compat.fileClose(setgroups_file);
+            compat.fileWriteAll(setgroups_file, "deny\n") catch {};
         } else |_| {}
 
-        var uid_map = std.fs.openFileAbsolute("/proc/self/uid_map", .{ .mode = .write_only }) catch {
+        const uid_map = compat.openFileAbsolute("/proc/self/uid_map", .{ .mode = .write_only }) catch {
             linux.exit(1);
         };
-        defer uid_map.close();
-        _ = uid_map.write(uid_line) catch {
+        defer compat.fileClose(uid_map);
+        compat.fileWriteAll(uid_map, uid_line) catch {
             linux.exit(1);
         };
 
-        var gid_map = std.fs.openFileAbsolute("/proc/self/gid_map", .{ .mode = .write_only }) catch {
+        const gid_map = compat.openFileAbsolute("/proc/self/gid_map", .{ .mode = .write_only }) catch {
             linux.exit(1);
         };
-        defer gid_map.close();
-        _ = gid_map.write(gid_line) catch {
+        defer compat.fileClose(gid_map);
+        compat.fileWriteAll(gid_map, gid_line) catch {
             linux.exit(1);
         };
 
@@ -699,7 +703,7 @@ fn probeUserIsolationPath() bool {
         linux.exit(0);
     }
 
-    const wait_res = std.posix.waitpid(child_pid, 0);
+    const wait_res = compat.waitpid(child_pid, 0);
     const status = wait_res.status;
     if ((status & 0x7f) == 0) {
         return ((status >> 8) & 0xff) == 0;
@@ -779,8 +783,7 @@ fn expandArgsFromFd(allocator: std.mem.Allocator, input: []const []const u8, dep
 }
 
 fn readArgVectorFromFd(allocator: std.mem.Allocator, fd: i32, owned_strings: *std.ArrayList([]u8)) ![]const []const u8 {
-    var file = std.fs.File{ .handle = fd };
-    const data = try file.readToEndAlloc(allocator, 1 << 20);
+    const data = try compat.readAllFdAlloc(allocator, fd, 1 << 20);
     defer allocator.free(data);
 
     var out = std.ArrayList([]const u8).empty;
@@ -853,7 +856,7 @@ fn printWithPrefix(level_prefix: bool, comptime fmt: []const u8, args: anytype) 
 }
 
 fn printUsage() !void {
-    const out = std.fs.File.stdout().deprecatedWriter();
+    const out = compat.FdWriter{ .fd = std.posix.STDOUT_FILENO };
 
     const color = shouldUseColor();
     const reset = if (color) "\x1b[0m" else "";
@@ -922,17 +925,15 @@ fn printUsage() !void {
 }
 
 fn shouldUseColor() bool {
-    if (std.process.getEnvVarOwned(std.heap.page_allocator, "NO_COLOR")) |v| {
-        defer std.heap.page_allocator.free(v);
+    if (compat.getenv("NO_COLOR") != null) {
         return false;
-    } else |_| {}
+    }
 
-    if (std.process.getEnvVarOwned(std.heap.page_allocator, "CLICOLOR")) |v| {
-        defer std.heap.page_allocator.free(v);
+    if (compat.getenv("CLICOLOR")) |v| {
         if (v.len == 1 and v[0] == '0') return false;
-    } else |_| {}
+    }
 
-    return std.posix.isatty(std.posix.STDOUT_FILENO);
+    return compat.isatty(std.posix.STDOUT_FILENO);
 }
 
 test "expandArgsFromFd expands NUL-separated args" {
@@ -943,12 +944,12 @@ test "expandArgsFromFd expands NUL-separated args" {
         owned_strings.deinit(allocator);
     }
 
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
 
     const payload = "--help\x00";
-    _ = try std.posix.write(pipefds[1], payload);
-    std.posix.close(pipefds[1]);
+    _ = try compat.write(pipefds[1], payload);
+    compat.close(pipefds[1]);
 
     var fd_buf: [16]u8 = undefined;
     const fd_arg = try std.fmt.bufPrint(&fd_buf, "{d}", .{pipefds[0]});
@@ -1098,12 +1099,12 @@ test "parseBwrapArgs cleans owned parser strings on error path" {
 test "parseBwrapArgs cleans owned strings for --args expansion failures" {
     const allocator = std.testing.allocator;
 
-    const pipefds = try std.posix.pipe();
-    defer std.posix.close(pipefds[0]);
+    const pipefds = try compat.pipe();
+    defer compat.close(pipefds[0]);
 
     const payload = "--bind-fd\x009\x00/mnt/a\x00--overlay-src\x00/base\x00--overlay\x00/upper\x00/work\x00";
-    _ = try std.posix.write(pipefds[1], payload);
-    std.posix.close(pipefds[1]);
+    _ = try compat.write(pipefds[1], payload);
+    compat.close(pipefds[1]);
 
     var fd_buf: [16]u8 = undefined;
     const fd_arg = try std.fmt.bufPrint(&fd_buf, "{d}", .{pipefds[0]});

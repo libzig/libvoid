@@ -1,13 +1,13 @@
 const std = @import("std");
+const compat = @import("compat.zig");
 const StatusOptions = @import("config.zig").StatusOptions;
 
 pub const NamespaceIds = StatusOptions.NamespaceIds;
 
 pub fn emitSpawned(fd: i32, pid: std.posix.pid_t, ns_ids: NamespaceIds) !void {
-    const ts = std.time.timestamp();
+    const ts = compat.timestamp();
 
-    var file = std.fs.File{ .handle = fd };
-    var writer = file.deprecatedWriter();
+    const writer = compat.FdWriter{ .fd = fd };
 
     try writer.print("{{\"event\":\"spawned\",\"pid\":{},\"ts\":{},\"ns\":{{", .{ pid, ts });
     try writeOptionalU64(writer, "user", ns_ids.user);
@@ -25,10 +25,9 @@ pub fn emitSpawned(fd: i32, pid: std.posix.pid_t, ns_ids: NamespaceIds) !void {
 }
 
 pub fn emitExited(fd: i32, pid: std.posix.pid_t, exit_code: u8) !void {
-    const ts = std.time.timestamp();
+    const ts = compat.timestamp();
 
-    var file = std.fs.File{ .handle = fd };
-    var writer = file.deprecatedWriter();
+    const writer = compat.FdWriter{ .fd = fd };
     try writer.print("{{\"event\":\"exited\",\"pid\":{},\"exit_code\":{},\"ts\":{}}}\n", .{ pid, exit_code, ts });
 }
 
@@ -36,7 +35,7 @@ pub fn emitSpawnedWithOptions(options: StatusOptions, pid: std.posix.pid_t, ns_i
     const event: StatusOptions.Event = .{
         .kind = .spawned,
         .pid = pid,
-        .timestamp = std.time.timestamp(),
+        .timestamp = compat.timestamp(),
         .ns_ids = ns_ids,
     };
     try emitEvent(options, event);
@@ -47,7 +46,7 @@ pub fn emitRuntimeInitWarningsWithOptions(options: StatusOptions, warning_count:
     const event: StatusOptions.Event = .{
         .kind = .runtime_init_warnings,
         .pid = 0,
-        .timestamp = std.time.timestamp(),
+        .timestamp = compat.timestamp(),
         .warning_count = clipped,
     };
     try emitEvent(options, event);
@@ -57,7 +56,7 @@ pub fn emitExitedWithOptions(options: StatusOptions, pid: std.posix.pid_t, exit_
     const event: StatusOptions.Event = .{
         .kind = .exited,
         .pid = pid,
-        .timestamp = std.time.timestamp(),
+        .timestamp = compat.timestamp(),
         .exit_code = exit_code,
     };
     try emitEvent(options, event);
@@ -67,7 +66,7 @@ pub fn emitSetupFinishedWithOptions(options: StatusOptions, pid: std.posix.pid_t
     const event: StatusOptions.Event = .{
         .kind = .setup_finished,
         .pid = pid,
-        .timestamp = std.time.timestamp(),
+        .timestamp = compat.timestamp(),
         .ns_ids = ns_ids,
     };
     try emitEvent(options, event);
@@ -93,16 +92,14 @@ fn emitEvent(options: StatusOptions, event: StatusOptions.Event) !void {
 }
 
 fn emitRuntimeInitWarnings(fd: i32, warning_count: u16) !void {
-    const ts = std.time.timestamp();
-    var file = std.fs.File{ .handle = fd };
-    var writer = file.deprecatedWriter();
+    const ts = compat.timestamp();
+    const writer = compat.FdWriter{ .fd = fd };
     try writer.print("{{\"event\":\"runtime_init_warnings\",\"warning_count\":{},\"ts\":{}}}\n", .{ warning_count, ts });
 }
 
 fn emitSetupFinished(fd: i32, pid: std.posix.pid_t, ns_ids: NamespaceIds) !void {
-    const ts = std.time.timestamp();
-    var file = std.fs.File{ .handle = fd };
-    var writer = file.deprecatedWriter();
+    const ts = compat.timestamp();
+    const writer = compat.FdWriter{ .fd = fd };
 
     try writer.print("{{\"event\":\"setup_finished\",\"pid\":{},\"ts\":{},\"ns\":{{", .{ pid, ts });
     try writeOptionalU64(writer, "user", ns_ids.user);
@@ -120,8 +117,7 @@ fn emitSetupFinished(fd: i32, pid: std.posix.pid_t, ns_ids: NamespaceIds) !void 
 }
 
 fn emitInfo(fd: i32, event: StatusOptions.Event) !void {
-    var file = std.fs.File{ .handle = fd };
-    var writer = file.deprecatedWriter();
+    const writer = compat.FdWriter{ .fd = fd };
     switch (event.kind) {
         .runtime_init_warnings => try writer.print("event=runtime_init_warnings warning_count={} ts={}\n", .{ event.warning_count orelse 0, event.timestamp }),
         .spawned => try writer.print("event=spawned pid={} ts={}\n", .{ event.pid, event.timestamp }),
@@ -145,8 +141,8 @@ fn readNamespaceId(pid: std.posix.pid_t, name: []const u8) !?u64 {
     var path_buf: [64]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buf, "/proc/{}/ns/{s}", .{ pid, name });
 
-    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const link = std.fs.readLinkAbsolute(path, &link_buf) catch return null;
+    var link_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const link = compat.readLinkAbsolute(path, &link_buf) catch return null;
     return parseNamespaceInode(link);
 }
 
@@ -224,9 +220,9 @@ test "emitRuntimeInitWarningsWithOptions invokes callback sink" {
 }
 
 test "emitRuntimeInitWarningsWithOptions writes json status output" {
-    const pipe_fds = try std.posix.pipe();
-    defer std.posix.close(pipe_fds[0]);
-    defer std.posix.close(pipe_fds[1]);
+    const pipe_fds = try compat.pipe();
+    defer compat.close(pipe_fds[0]);
+    defer compat.close(pipe_fds[1]);
 
     const options = StatusOptions{
         .json_status_fd = pipe_fds[1],
@@ -235,7 +231,7 @@ test "emitRuntimeInitWarningsWithOptions writes json status output" {
     try emitRuntimeInitWarningsWithOptions(options, 7);
 
     var buf: [256]u8 = undefined;
-    const n = try std.posix.read(pipe_fds[0], &buf);
+    const n = try compat.read(pipe_fds[0], &buf);
     const out = buf[0..n];
 
     try std.testing.expect(std.mem.indexOf(u8, out, "\"event\":\"runtime_init_warnings\"") != null);

@@ -1,5 +1,6 @@
 const std = @import("std");
 const linux = std.os.linux;
+const compat = @import("compat.zig");
 const utils = @import("utils.zig");
 const ResourceArgs = @import("config.zig").ResourceLimits;
 
@@ -62,9 +63,9 @@ fn initDirs(self: *Cgroup) !void {
 pub fn setResourceMax(self: *Cgroup, resource: Resource, limit: []const u8) !void {
     const path = try std.mem.concat(self.allocator, u8, &.{ utils.CGROUP_PATH, "libvoid/", self.cid, "/", resource.max() });
     defer self.allocator.free(path);
-    var file = try std.fs.openFileAbsolute(path, .{ .mode = .read_write });
-    defer file.close();
-    try file.writeAll(limit);
+    const file = try compat.openFileAbsolute(path, .{ .mode = .read_write });
+    defer compat.fileClose(file);
+    try compat.fileWriteAll(file, limit);
 }
 
 pub fn enterCgroup(self: *Cgroup, pid: linux.pid_t) !void {
@@ -72,11 +73,11 @@ pub fn enterCgroup(self: *Cgroup, pid: linux.pid_t) !void {
 
     const cgroup_path = try std.mem.concat(self.allocator, u8, &.{ utils.CGROUP_PATH, "libvoid/", self.cid, "/cgroup.procs" });
     defer self.allocator.free(cgroup_path);
-    const file = try std.fs.openFileAbsolute(cgroup_path, .{ .mode = .write_only });
-    defer file.close();
+    const file = try compat.openFileAbsolute(cgroup_path, .{ .mode = .write_only });
+    defer compat.fileClose(file);
     var pid_buff: [32]u8 = undefined;
     const pid_str = try std.fmt.bufPrint(&pid_buff, "{}", .{pid});
-    try file.writeAll(pid_str);
+    try compat.fileWriteAll(file, pid_str);
 }
 
 pub fn deinit(self: *Cgroup) !void {
@@ -84,7 +85,7 @@ pub fn deinit(self: *Cgroup) !void {
 
     const path = try std.mem.concat(self.allocator, u8, &.{ utils.CGROUP_PATH ++ "libvoid/", self.cid });
     defer self.allocator.free(path);
-    try std.fs.deleteDirAbsolute(path);
+    try compat.deleteDirAbsolute(path);
 }
 
 test "resource max path construction" {
