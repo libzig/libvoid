@@ -85,7 +85,7 @@ test "seccomp parseFilterBytes rejects non-aligned input" {
 test "seccomp parseFilterBytes accepts valid instruction-sized input" {
     const allocator = std.testing.allocator;
     // Create a buffer that's exactly 2 instructions (16 bytes)
-    var buf: [16]u8 = [_]u8{0} ** 16;
+    var buf: [16]u8 = @splat(0);
     // Set first instruction code field (u16 at offset 0)
     buf[0] = 0x06; // BPF_RET
     buf[1] = 0x00;
